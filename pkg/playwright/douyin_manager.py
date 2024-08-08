@@ -2,6 +2,7 @@
 import asyncio
 import logging
 from typing import Optional
+
 from playwright.async_api import Page, Playwright
 from tenacity import (RetryError, retry, retry_if_result, stop_after_attempt,
                       wait_fixed)

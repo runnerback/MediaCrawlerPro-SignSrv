@@ -2,7 +2,8 @@
 import os
 import shutil
 from typing import Optional
-from playwright.async_api import Playwright, BrowserContext
+
+from playwright.async_api import BrowserContext, Playwright
 
 import config
 from pkg import utils

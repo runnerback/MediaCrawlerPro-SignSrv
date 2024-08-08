@@ -1,3 +1,6 @@
 # -*- coding: utf-8 -*-
+from apis.xiaohongshu import XhsSignHandler
 
-url_handlers = []
+url_handlers = [
+    (r"/xhs/sign", XhsSignHandler),
+]

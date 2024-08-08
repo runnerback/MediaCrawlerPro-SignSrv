@@ -2,7 +2,7 @@
 import json
 from typing import Any, Dict, Union
 
-from pydantic import BaseModel,ValidationError
+from pydantic import BaseModel, ValidationError
 from tornado.web import RequestHandler
 
 import constant
@@ -11,6 +11,7 @@ from constant.error_code import ApiCode
 from params.base_model import ErrorResponseModel, OkResponseModel
 from pkg import utils
 from pkg.custom_exceptions import ReturnValueError
+
 
 class BaseRequestHandler(RequestHandler):
     def prepare(self):

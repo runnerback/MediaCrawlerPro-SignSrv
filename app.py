@@ -5,14 +5,15 @@ import os
 import sys
 
 import tornado.web
+from playwright.async_api import Playwright, async_playwright
 from tornado.options import options
-from playwright.async_api import (async_playwright, Playwright)
 
 import config
 import urls
-from context_vars import request_id_var, xhs_manager_ctx_var, dy_manager_ctx_var
-from pkg.playwright.xhs_manager import XhsPlaywrightManager
+from context_vars import (dy_manager_ctx_var, request_id_var,
+                          xhs_manager_ctx_var)
 from pkg.playwright.douyin_manager import DouYinPlaywrightManager
+from pkg.playwright.xhs_manager import XhsPlaywrightManager
 
 logger = logging.getLogger(__name__)
 
@@ -92,6 +93,8 @@ async def create_app():
     async with async_playwright() as playwright:
         logger.info("初始化前置依赖组件...")
         await app_init(playwright)
+
+        # tornado的app实例化要放在Playwright的上下文中，不然浏览器对象会销毁关闭
         app = Application()
         app.listen(port=options.port)
         logger.info("app running at port %s", options.port)

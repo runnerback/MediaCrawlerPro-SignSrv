@@ -1,12 +1,13 @@
 # -*- coding: utf-8 -*-
-from typing import Optional, Any
+from typing import Any, Optional
+
 from pydantic import BaseModel, Field
 
 
 class XhsSignRequest(BaseModel):
     uri: str = Field(..., title="uri", description="请求的uri")
     data: Optional[Any] = Field(None, title="data", description="请求body的数据")
-
+    cookies: str = Field(None, title="cookies", description="请求的cookies")
 
 class XhsSignResponse(BaseModel):
     x_s: str = Field(..., title="x_s", description="x_s")
