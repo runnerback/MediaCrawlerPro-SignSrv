@@ -1,0 +1,28 @@
+# -*- coding: utf-8 -*-
+import logging
+
+from tornado.options import define
+
+from pkg.utils import custom_getenv
+
+IS_DEBUG = custom_getenv("IS_DEBUG", True)
+user_cookie_name = 'mediacrawler_sgn_srv'
+cookie_secret = "k1tFJHDQTL+8zmFf5Pd4W82ObesAhUlooxC/HLdyZqw='"
+# xsrf_cookies设置成True就以为这所有的post（非get请求）都必须加上 _xsrf 参数
+xsrf_cookies = False
+# cookie 过期时间, 设置为 24 小时
+EXPIRE_DURATION = 60 * 60 * 24
+# logging level
+logger_level = logging.INFO
+
+app_port = custom_getenv("app_port", 8080)
+app_url = custom_getenv("app_url", "http://localhost:{}".format(app_port))
+define(name="port", default=app_port, type=int, help="app http listen port")
+
+# 设置为True不会打开浏览器（无头浏览器）
+# 设置False会打开一个浏览器
+playwright_headless = custom_getenv("playwright_headless", True)
+
+# 抖音和XHS已经过滑块的cookie，不需要登录态
+xhs_fixed_cookie = "a1=19132abee15ye4b9i9xy9ayhlqdvwpwih1e3l8e5a40000172741; webId=a6cab9cc4adc932e3a303ae6a7a4e743; websectiga=f47eda31ec99545da40c2f731f0630efd2b0959e1dd10d5fedac3dce0bd1e04d; sec_poison_id=419f8e56-ac65-4ea9-a8db-89f15c0244c2; acw_tc=6ad336424d1f7e990f8367a7474831ac1b181bba16b8566033b01ed78c284764; gid=yjyqJ0Di4Jx8yjyqJ0DddyYdy2vd4Dj3jCvjd200vx1Afq48hEUE31888yWJW4y8qJqKKjKD; webBuild=4.28.5; xsecappid=xhs-pc-web; "
+dy_fixed_cookie = "__ac_nonce=066b4ee10004f0469e70a; __ac_signature=_02B4Z6wo00f01lnMNZgAAIDDuQf-Sp1nZbZZ.DEAAPDWf2; ttwid=1%7CrmqTgfdiWXHBM5K5hRoA3cZVU2Q5Olqy_9Vwaq5VKjg%7C1723133456%7C336feef995fdf33daeb6b1d964f56d95e5adb357e55dd2d2b3caa2f135690324; UIFID_TEMP=dea138cbdc2046bf3e7655429b003b549d1072cfdebbb5c0810783ab5e8f96eaff77044b04d0c8c4cba45f04e40fbb0d4d219741e5fb852f4e970908e8dea7dd7643d86519b808f48b6c10fe189e4a00; douyin.com; device_web_cpu_core=4; device_web_memory_size=8; architecture=amd64; dy_swidth=1920; dy_sheight=1080; s_v_web_id=verify_lzlh65dq_UKLp3RIJ_q2Dl_4bFw_BDPi_hn4mJOx3SbQ1; csrf_session_id=6852b05bda5a6ce15749cb12835aa7f5; fpk1=U2FsdGVkX19kcR6VnlaNST8rJ9ViDXhGDyscJ0N2FfAxJEGCTrxf+Fii55MR1Aqnj0Ph3yjl6qosgYWe2DMD7Q==; fpk2=19cc53d247c0d02221855ee25c52c3e1; strategyABtestKey=%221723133460.552%22; volume_info=%7B%22isUserMute%22%3Afalse%2C%22isMute%22%3Afalse%2C%22volume%22%3A0.5%7D; FORCE_LOGIN=%7B%22videoConsumedRemainSeconds%22%3A180%7D; passport_csrf_token=3b4fda274d54025c321754dd66dce1ba; passport_csrf_token_default=3b4fda274d54025c321754dd66dce1ba; bd_ticket_guard_client_web_domain=2; UIFID=dea138cbdc2046bf3e7655429b003b549d1072cfdebbb5c0810783ab5e8f96eaff77044b04d0c8c4cba45f04e40fbb0d7b0a01eb822e46dc179720a5a138bdcd3749053c54b9ec5426a54b6aab0c351f9ef2104b89dc8488e77e1f7fd99b8086f2f0d217853fbdfeb07c1a2fe59e3de99ac25efa5b870e65d34d5e6e00a5a4ee667169f797b56eab8bd6bc4eaaf3c4f17ed899bdeb989eb8e014522ee1409817; stream_recommend_feed_params=%22%7B%5C%22cookie_enabled%5C%22%3Atrue%2C%5C%22screen_width%5C%22%3A1920%2C%5C%22screen_height%5C%22%3A1080%2C%5C%22browser_online%5C%22%3Atrue%2C%5C%22cpu_core_num%5C%22%3A4%2C%5C%22device_memory%5C%22%3A8%2C%5C%22downlink%5C%22%3A10%2C%5C%22effective_type%5C%22%3A%5C%224g%5C%22%2C%5C%22round_trip_time%5C%22%3A100%7D%22; stream_player_status_params=%22%7B%5C%22is_auto_play%5C%22%3A0%2C%5C%22is_full_screen%5C%22%3A0%2C%5C%22is_full_webscreen%5C%22%3A0%2C%5C%22is_mute%5C%22%3A0%2C%5C%22is_speed%5C%22%3A1%2C%5C%22is_visible%5C%22%3A1%7D%22; home_can_add_dy_2_desktop=%221%22; biz_trace_id=5d461173; bd_ticket_guard_client_data=eyJiZC10aWNrZXQtZ3VhcmQtdmVyc2lvbiI6MiwiYmQtdGlja2V0LWd1YXJkLWl0ZXJhdGlvbi12ZXJzaW9uIjoxLCJiZC10aWNrZXQtZ3VhcmQtcmVlLXB1YmxpYy1rZXkiOiJCQ1RFUnJ1Q3JuLzRad1ZiMUQwYi9WZ1dHVWhkb0hIeHozOWRWL2EzZzVkSm1reXArczJXdkwyanlWNTNGUE9VL3BJcFFUY0EwdE9Qd0dxUDM5SVJSSFk9IiwiYmQtdGlja2V0LWd1YXJkLXdlYi12ZXJzaW9uIjoxfQ%3D%3D; IsDouyinActive=true"
