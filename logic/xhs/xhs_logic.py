@@ -1,7 +1,9 @@
 # -*- coding: utf-8 -*-
+import json
 from abc import ABC, abstractmethod
 from typing import Dict
 
+import execjs
 from playwright.async_api import Page
 from tenacity import RetryError, retry, stop_after_attempt, wait_fixed
 
@@ -46,6 +48,10 @@ class XhsPlaywrightSign(AbstractXhsSign):
         if force_init:
             await xhs_browser_manager.reload_page()
         page_obj: Page = xhs_browser_manager.context_page
+
+        if req.data:
+            req.data = json.loads(req.data)
+
         encrypt_params = await page_obj.evaluate("([url, data]) => window._webmsxyw(url,data)", [req.uri, req.data])
         local_storage = await page_obj.evaluate("() => window.localStorage")
         sign_result: Dict = xhs_local_js_sign(
@@ -64,10 +70,24 @@ class XhsPlaywrightSign(AbstractXhsSign):
 
 class XhsJavascriptSign(AbstractXhsSign):
     def __init__(self):
-        pass
+        self.xhs_sign_obj = execjs.compile(open('pkg/js/xhs.js', encoding='utf-8').read())
 
-    async def sign(self, req_data: XhsSignRequest, force_init: bool = False) -> XhsSignResponse:
-        pass
+    @retry(stop=stop_after_attempt(3), wait=wait_fixed(0.5))
+    async def sign(self, req: XhsSignRequest, force_init: bool = False) -> XhsSignResponse:
+        """
+        xhs请求签名, js补环境版本
+        :param req:
+        :param force_init:
+        :return:
+        """
+        sign_reslut = self.xhs_sign_obj.call('sign', req.uri, req.data, req.cookies)
+        return XhsSignResponse(
+            x_s=sign_reslut.get("x-s"),
+            x_t=sign_reslut.get("x-t"),
+            x_s_common=sign_reslut.get("x-s-common"),
+            x_b3_traceid=sign_reslut.get("x-b3-traceid")
+        )
+
 
 
 class XhsSignFactory:
@@ -97,6 +117,5 @@ class XhsSignLogic:
         """
         try:
             return await self.sign_server.sign(req_data)
-        except RetryError as e:
-            # 捕获重试异常，重新初始化浏览器上下文
+        except RetryError:
             return await self.sign_server.sign(req_data, force_init=True)

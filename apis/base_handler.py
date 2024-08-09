@@ -179,7 +179,7 @@ class TornadoBaseReqHandler(BaseAPIHandler):
         content_type = self.request.headers.get("Content-Type", "")
         if self.is_json_request():
             try:
-                body_dict = json.loads(self.request.body)
+                body_dict = json.loads(self.request.body.decode("utf-8"))
                 self.request_data.update(body_dict)
             except json.JSONDecodeError:
                 pass

@@ -6,9 +6,10 @@ from tenacity import RetryError
 from apis.base_handler import TornadoBaseReqHandler
 from constant import XHS_DEFAULT_SIGN_SERVER
 from constant.error_code import ApiCode
-from logic.xhs import XhsSignLogic
-from params.xiaohongshu_sign import XhsSignRequest, XhsSignResponse, XhsUpdateCookiesRequest
 from context_vars import xhs_manager_ctx_var
+from logic.xhs import XhsSignLogic
+from params.xiaohongshu_sign import (XhsSignRequest, XhsSignResponse,
+                                     XhsUpdateCookiesRequest)
 from pkg.custom_exceptions import BusinessLogicError
 
 logger = logging.getLogger(__name__)
@@ -32,6 +33,7 @@ class XhsSignHandler(TornadoBaseReqHandler):
             self.return_ok(data=response, msg="success")
 
         except RetryError as e:
+            logger.error("xhs sign error, error: %s", e.last_attempt.exception())
             return self.return_error_info(ApiCode.EXCEPTION, errmsg="xhs sign error",
                                           extra={"error": repr(e.last_attempt.exception())})
 
