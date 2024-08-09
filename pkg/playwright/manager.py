@@ -23,13 +23,14 @@ class PlaywrightManager:
         self.platfrom_name = platform_name
         self.async_playwright = async_playwright
         self.browser_context: Optional[BrowserContext] = None
-        self._remove_browser_data()
+
 
     async def init_browser_context(self):
         """
         初始化浏览器
         :return:
         """
+        self._remove_browser_data()
         user_data_dir = os.path.join(os.getcwd(), "browser_data", self.platfrom_name)
         stealth_js_path = os.path.join(os.getcwd(), "pkg/stealth.min.js")
         browser_context = await self.async_playwright.chromium.launch_persistent_context(

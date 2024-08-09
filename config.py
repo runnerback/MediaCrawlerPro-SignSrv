@@ -15,13 +15,13 @@ EXPIRE_DURATION = 60 * 60 * 24
 # logging level
 logger_level = logging.INFO
 
-app_port = custom_getenv("app_port", 8080)
+app_port = custom_getenv("app_port", 8989)
 app_url = custom_getenv("app_url", "http://localhost:{}".format(app_port))
 define(name="port", default=app_port, type=int, help="app http listen port")
 
 # 设置为True不会打开浏览器（无头浏览器）
 # 设置False会打开一个浏览器
-playwright_headless = custom_getenv("playwright_headless", True)
+playwright_headless = custom_getenv("playwright_headless", False)
 
 # 抖音和XHS已经过滑块的cookie，不需要登录态
 xhs_fixed_cookie = "a1=19132abee15ye4b9i9xy9ayhlqdvwpwih1e3l8e5a40000172741; webId=a6cab9cc4adc932e3a303ae6a7a4e743; websectiga=f47eda31ec99545da40c2f731f0630efd2b0959e1dd10d5fedac3dce0bd1e04d; sec_poison_id=419f8e56-ac65-4ea9-a8db-89f15c0244c2; acw_tc=6ad336424d1f7e990f8367a7474831ac1b181bba16b8566033b01ed78c284764; gid=yjyqJ0Di4Jx8yjyqJ0DddyYdy2vd4Dj3jCvjd200vx1Afq48hEUE31888yWJW4y8qJqKKjKD; webBuild=4.28.5; xsecappid=xhs-pc-web; "
