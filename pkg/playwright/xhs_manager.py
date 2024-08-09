@@ -10,6 +10,7 @@ from tenacity import (RetryError, retry, retry_if_result, stop_after_attempt,
 import config
 import constant
 from pkg import utils
+from pkg.custom_exceptions import BusinessLogicError
 from pkg.playwright.manager import PlaywrightManager
 
 logger = logging.getLogger(__name__)
@@ -65,6 +66,36 @@ class XhsPlaywrightManager(PlaywrightManager):
                 'domain': ".xiaohongshu.com",
                 'path': "/"
             }])
+
+    async def update_fixed_cookies(self, cookies_str: str):
+        """
+        Update fixed cookies
+        :param cookies_str:
+        :return:
+        """
+        config.xhs_fixed_cookie = cookies_str
+        for key, value in utils.convert_str_cookie_to_dict(cookies_str).items():
+            await self.browser_context.add_cookies([{
+                'name': key,
+                'value': value,
+                'domain': ".xiaohongshu.com",
+                'path': "/"
+            }])
+        await self.context_page.reload()
+        try:
+            await self.check_slider_captcha_exist()
+            logger.info("[XhsPlaywrightManager.update_fixed_cookies] XHS浏览器更新成功，可提供签名服务...")
+        except RetryError:
+            logger.info("[XhsPlaywrightManager.update_fixed_cookies] Check slider captcha exist failed ...")
+            max_reload_browser_context_times = 3
+            while max_reload_browser_context_times > 0:
+                try:
+                    await self.reload_page()
+                    return
+                except RetryError:
+                    max_reload_browser_context_times -= 1
+                    continue
+            raise BusinessLogicError("XHS浏览器更新Cookies失败，中途出现验证码，请手动到签名服务器更换cookies并重启APP处理")
 
     async def reload_page(self):
         """

@@ -14,3 +14,7 @@ class XhsSignResponse(BaseModel):
     x_t: str = Field(..., title="x_t", description="x_t")
     x_s_common: str = Field(..., title="x_s_common", description="x_s_common")
     x_b3_traceid: str = Field(..., title="x_t_common", description="x_b3_trace_id")
+
+
+class XhsUpdateCookiesRequest(BaseModel):
+    cookies: str = Field(title="cookies", description="新更新的cookies")

@@ -37,7 +37,7 @@ class Application(tornado.web.Application):
             static_path=os.path.join(os.path.dirname(__file__), "static"),
             debug=config.IS_DEBUG,
             gzip=True,
-            autoreload=True,
+            autoreload=False,
             user_cookie_name=config.user_cookie_name,
             login_url="/admin/login",
             xsrf_cookies=config.xsrf_cookies,

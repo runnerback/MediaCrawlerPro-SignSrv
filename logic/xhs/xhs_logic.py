@@ -49,7 +49,7 @@ class XhsPlaywrightSign(AbstractXhsSign):
         encrypt_params = await page_obj.evaluate("([url, data]) => window._webmsxyw(url,data)", [req.uri, req.data])
         local_storage = await page_obj.evaluate("() => window.localStorage")
         sign_result: Dict = xhs_local_js_sign(
-            a1=self._get_a1_params(req.cookies or config.xhs_fixed_cookie),
+            a1=self._get_a1_params(config.xhs_fixed_cookie),
             b1=local_storage.get("b1", ""),
             x_s=encrypt_params.get("X-s", ""),
             x_t=str(encrypt_params.get("X-t", ""))
