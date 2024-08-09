@@ -244,3 +244,8 @@ class TornadoBaseReqHandler(BaseAPIHandler):
             return
 
         raise ReturnValueError("response_data need template_name and data")
+
+
+class PongHandler(TornadoBaseReqHandler):
+    async def get(self):
+        self.return_ok(data={"message": "pong"})

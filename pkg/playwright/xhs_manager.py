@@ -25,7 +25,7 @@ class XhsPlaywrightManager(PlaywrightManager):
         super().__init__(constant.XHS_PLATFORM_NAME, _async_playwright)
         self.context_page: Optional[Page] = None
 
-    @retry(stop=stop_after_attempt(120), wait=wait_fixed(1), retry=retry_if_result(lambda value: value is False))
+    @retry(stop=stop_after_attempt(120), wait=wait_fixed(1))
     async def check_slider_captcha_exist(self) -> bool:
         """
         Check if the slider captcha exists
@@ -34,7 +34,7 @@ class XhsPlaywrightManager(PlaywrightManager):
         current_page_content = await self.context_page.content()
         if "请通过验证" in current_page_content:
             logger.info("[XhsPlaywrightManager.check_slider_captcha_exist] 启动XHS浏览器启动时出现验证码，请手动验证")
-            return False
+            raise BusinessLogicError("XHS浏览器启动时出现验证码，请手动验证")
         return True
 
     async def load_page(self):
