@@ -95,10 +95,8 @@ async def create_app():
     # tornado的app实例化要放在Playwright的上下文中，不然浏览器对象会销毁关闭
     await app_init()
     app = Application()
-    app.listen(port=options.port)
+    app.listen(port=options.port, address=options.address)
     logger.info("app running at port %s", options.port)
-    if config.IS_DEBUG:
-        logger.info("app running in debug mode, debug url: http://localhost:%s", options.port)
     await asyncio.Event().wait()
 
 

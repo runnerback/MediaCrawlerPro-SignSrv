@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 import logging
+import os
 
 from tornado.options import define
 
@@ -13,11 +14,12 @@ xsrf_cookies = False
 # cookie 过期时间, 设置为 24 小时
 EXPIRE_DURATION = 60 * 60 * 24
 # logging level
-logger_level = logging.INFO
+logger_level = os.getenv("LOGGER_LEVEL", logging.INFO)
 
-app_port = custom_getenv("app_port", 8989)
-app_url = custom_getenv("app_url", "http://localhost:{}".format(app_port))
+app_port = custom_getenv("APP_PORT", 8989)
+app_address = custom_getenv("APP_ADDRESS", "0.0.0.0")
 define(name="port", default=app_port, type=int, help="app http listen port")
+define(name="address", default=app_address, type=str, help="app http listen address")
 
 # 设置为True不会打开浏览器（无头浏览器）
 # 设置False会打开一个浏览器
