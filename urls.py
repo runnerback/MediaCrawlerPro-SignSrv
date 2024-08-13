@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 from apis.base_handler import PongHandler
+from apis.douyin import DouyinSignHandler
 from apis.xiaohongshu import XhsSignHandler, XhsUpdateSignBrowserCookies
 
 url_handlers = [
@@ -9,4 +10,7 @@ url_handlers = [
     # xhs sign server api
     (r"/signsrv/v1/xhs/sign", XhsSignHandler),
     (r"/signsrv/v1/xhs/update_browser_cookies", XhsUpdateSignBrowserCookies),
+
+    # douyin sign server api
+    (r"/signsrv/v1/douyin/sign", DouyinSignHandler),
 ]

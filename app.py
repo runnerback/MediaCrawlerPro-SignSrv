@@ -9,6 +9,7 @@ from playwright.async_api import Playwright, async_playwright
 from tornado.options import options
 
 import config
+import constant
 import urls
 from context_vars import (dy_manager_ctx_var, request_id_var,
                           xhs_manager_ctx_var)
@@ -87,17 +88,34 @@ async def init_playwright_manager(playwright: Playwright):
     dy_manager_ctx_var.set(douyin_playwright)
 
 
-async def create_app():
-    # async with async_playwright() as playwright:
-    #     logger.info("初始化前置依赖组件...")
-    #     await app_init(playwright)
-
-    # tornado的app实例化要放在Playwright的上下文中，不然浏览器对象会销毁关闭
+async def tornado_app():
+    """
+    创建tornado app
+    :return:
+    """
     await app_init()
     app = Application()
     app.listen(port=options.port, address=options.address)
     logger.info("app running at port %s", options.port)
     await asyncio.Event().wait()
+
+
+async def create_app():
+    if config.sign_type == constant.PLAYWRIGHT_SIGN_SERVER:
+        logger.info("使用playwright签名服务")
+        async with async_playwright() as playwright:
+            logger.info("初始化前置依赖组件...")
+            await app_init()
+            await init_playwright_manager(playwright)
+
+            await tornado_app()
+    elif config.sign_type == constant.JAVASCRIPT_SIGN_SERVER:
+        logger.info("使用js签名服务")
+        await app_init()
+        await tornado_app()
+    else:
+        logger.error("未知的签名服务类型")
+        raise Exception("未知的签名服务类型")
 
 
 if __name__ == '__main__':

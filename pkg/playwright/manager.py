@@ -32,7 +32,7 @@ class PlaywrightManager:
         """
         self._remove_browser_data()
         user_data_dir = os.path.join(os.getcwd(), "browser_data", self.platfrom_name)
-        stealth_js_path = os.path.join(os.getcwd(), "pkg/stealth.min.js")
+        stealth_js_path = os.path.join(os.getcwd(), "pkg/js/stealth.min.js")
         browser_context = await self.async_playwright.chromium.launch_persistent_context(
             user_data_dir=user_data_dir,
             accept_downloads=True,
