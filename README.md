@@ -35,6 +35,7 @@ pip install -r requirements.txt
 ```
 
 ##### 3、启动签名服务
+> 本地安装签名服务时，需要nodejs环境，版本大于等于16以上
 ```shell
 python app.py 
 ```
