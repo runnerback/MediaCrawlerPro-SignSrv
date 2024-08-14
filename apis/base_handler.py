@@ -132,6 +132,7 @@ class BaseAPIHandler(BaseRequestHandler):
         if extra is None:
             extra = {}
         response = self.set_error_info(errorcode, errmsg, extra)
+        self.set_status(500)
         self.set_header("Content-Type", "application/json")
         self.write(response.model_dump_json())
         self.finish()
@@ -147,6 +148,7 @@ class BaseAPIHandler(BaseRequestHandler):
         if extra is None:
             extra = {}
         response = self.set_error_code_with_extra_msg(errorcode, errmsg, extra)
+        self.set_status(500)
         self.set_header("Content-Type", "application/json")
         self.write(response.model_dump_json())
         self.finish()

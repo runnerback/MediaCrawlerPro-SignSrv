@@ -11,8 +11,9 @@ from tornado.options import options
 import config
 import constant
 import urls
-from context_vars import (dy_manager_ctx_var, request_id_var,
-                          xhs_manager_ctx_var)
+from context_vars import (bilibili_manager_ctx_var, dy_manager_ctx_var,
+                          request_id_var, xhs_manager_ctx_var)
+from pkg.playwright.bilibili_manager import BilibiliPlaywrightManager
 from pkg.playwright.douyin_manager import DouYinPlaywrightManager
 from pkg.playwright.xhs_manager import XhsPlaywrightManager
 
@@ -83,9 +84,11 @@ async def init_playwright_manager(playwright: Playwright):
     logger.info("[init_playwright_manager] init playwright manager")
     xhs_playwright = XhsPlaywrightManager(playwright)
     douyin_playwright = DouYinPlaywrightManager(playwright)
-    await asyncio.gather(xhs_playwright.load_page(), douyin_playwright.load_page())
+    bilibili_playwright = BilibiliPlaywrightManager(playwright)
+    await asyncio.gather(xhs_playwright.load_page(), douyin_playwright.load_page(), bilibili_playwright.load_page())
     xhs_manager_ctx_var.set(xhs_playwright)
     dy_manager_ctx_var.set(douyin_playwright)
+    bilibili_manager_ctx_var.set(bilibili_playwright)
 
 
 async def tornado_app():

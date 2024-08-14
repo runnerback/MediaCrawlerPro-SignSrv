@@ -48,9 +48,9 @@ class DouYinPlaywrightManager(PlaywrightManager):
         await asyncio.sleep(constant.PLAYWRIGHT_INDEX_LOAD_TIME)
         try:
             await self.check_slider_captcha_exist()
-            logger.info("[DouYinPlaywrightManager.init_page] Douyin浏览器启动成功，等待APP启动即可提供服务...")
+            logger.info("[DouYinPlaywrightManager.load_page] Douyin浏览器启动成功，等待APP启动即可提供服务...")
         except RetryError:
-            logger.info("[DouYinPlaywrightManager.init_page] Check slider captcha exist failed ...")
+            logger.info("[DouYinPlaywrightManager.load_page] Check slider captcha exist failed ...")
             raise RetryError
 
     async def add_fixed_cookies(self):

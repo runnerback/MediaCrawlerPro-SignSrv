@@ -49,9 +49,9 @@ class XhsPlaywrightManager(PlaywrightManager):
         await asyncio.sleep(constant.PLAYWRIGHT_INDEX_LOAD_TIME)
         try:
             await self.check_slider_captcha_exist()
-            logger.info("[XhsPlaywrightManager.init_page] XHS浏览器启动成功，等待APP启动即可提供服务...")
+            logger.info("[XhsPlaywrightManager.load_page] XHS浏览器启动成功，等待APP启动即可提供服务...")
         except RetryError:
-            logger.info("[XhsPlaywrightManager.init_page] Check slider captcha exist failed ...")
+            logger.info("[XhsPlaywrightManager.load_page] Check slider captcha exist failed ...")
             raise RetryError
 
     async def add_fixed_cookies(self):

@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import time
 import uuid
 from random import Random
 from typing import Union
@@ -62,3 +63,7 @@ def get_random_str(random_len: int = 12) -> str:
     for i in range(random_len):
         random_str += chars[random.randint(0, length)]
     return random_str
+
+
+def get_unix_timestamp():
+    return int(time.time())

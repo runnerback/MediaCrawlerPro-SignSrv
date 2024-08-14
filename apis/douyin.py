@@ -18,7 +18,7 @@ class DouyinSignHandler(TornadoBaseReqHandler):
 
     async def post(self):
         """
-        处理xhs签名请求
+        处理douyin签名请求
         :return:
         """
         try:
