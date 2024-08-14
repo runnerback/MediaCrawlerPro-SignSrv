@@ -47,7 +47,50 @@ docker run -p 8989:8989 -e LOGGER_LEVEL=ERROR mediacrawler_signsrv
 ```
 
 
-### API文档
+## API文档
 ![img.png](img.png)
 链接: https://apifox.com/apidoc/shared-63dfb106-faf1-4246-96d1-f3c9be38e6bd?pwd=Sqv8cwYF  访问密码: Sqv8cwYF
 
+## 项目目录结构说明
+```
+MediaCrawlerPro-SignSrv 目录结构说明
+├── apis                          # API接口目录  
+│   ├── base_handler.py           # Tornado Handler的基础类  
+│   ├── douyin.py                 # 抖音签名API接口  
+│   └── xiaohongshu.py            # 小红书签名API接口  
+├── constant                      # 常量定义目录  
+│   ├── base_constant.py          # 基础常量  
+│   └── error_code.py             # 错误代码定义  
+├── logic                         # 业务签名逻辑目录  
+│   ├── douyin                    # 抖音签名业务逻辑  
+│   │   └── douyin_logic.py       # 抖音签名业务逻辑实现  
+│   └── xhs                       # 小红书签名业务逻辑  
+│       ├── help.py               # 小红书辅助函数  
+│       └── xhs_logic.py          # 小红书签名业务逻辑实现  
+├── params                        # 参数定义目录  
+│   ├── base_model.py             # 基础参数模型  
+│   ├── douyin_sign.py            # 抖音签名相关参数  
+│   └── xiaohongshu_sign.py       # 小红书签名相关参数  
+├── pkg                           # 项目包目录  
+│   ├── custom_exceptions         # 自定义异常目录  
+│   │   └── base_exceptions.py    # 基础异常类  
+│   ├── js                        # JavaScript目录  
+│   │   ├── douyin.js             # 抖音相关JS文件  
+│   │   ├── stealth.min.js        # 去除浏览器自动化特征的JS  
+│   │   └── xhs.js                # 小红书相关JS文件  
+│   ├── playwright                # Playwright目录  
+│   │   ├── douyin_manager.py     # 抖音Playwright管理器  
+│   │   ├── manager.py            # 通用Playwright管理器  
+│   │   └── xhs_manager.py        # 小红书Playwright管理器  
+│   └── utils                     # 工具函数目录  
+│       ├── base_utils.py         # 基础工具函数  
+│       └── crawler_util.py       # 爬虫工具函数  
+├── Dockerfile                    # Docker配置文件  
+├── LICENSE                       # 开源协议  
+├── README.md                     # 项目说明文档  
+├── app.py                        # 应用程序入口  
+├── config.py                     # 配置文件  
+├── context_vars.py               # 上下文变量定义    
+├── requirements.txt              # 依赖项说明文件  
+└── urls.py                       # URL路由配置
+```
