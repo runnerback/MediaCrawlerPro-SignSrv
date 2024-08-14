@@ -38,7 +38,7 @@ class DouyinPlaywrightSign(AbstractDouyinSign):
 
         page_obj: Page = dy_browser_manager.context_page
 
-        if req.request_uri.index("/reply") != -1:
+        if req.uri.index("/reply") != -1:
             a_bogus = await page_obj.evaluate(
                 "([params, post_data, ua]) => window.bdms.init._v[2].p[42].apply(null, [0, 1, 8, params, post_data, ua])",
                 [req.query_params, "", req.user_agent]
@@ -69,7 +69,7 @@ class DouyinJavascriptSign(AbstractDouyinSign):
         """
 
         sign_js_name = "sign_datail"
-        if "/reply" in req.request_uri:
+        if "/reply" in req.uri:
             sign_js_name = "sign_reply"
         a_bogus = self.douyin_sign_obj.call(sign_js_name, req.query_params, req.user_agent)
         return DouyinSignResponse(a_bogus=a_bogus)
