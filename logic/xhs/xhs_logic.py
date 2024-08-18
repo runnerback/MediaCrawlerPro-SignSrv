@@ -49,14 +49,11 @@ class XhsPlaywrightSign(AbstractXhsSign):
             await xhs_browser_manager.reload_page()
         page_obj: Page = xhs_browser_manager.context_page
 
-        if req.data:
-            req.data = json.loads(req.data)
-
         encrypt_params = await page_obj.evaluate("([url, data]) => window._webmsxyw(url,data)", [req.uri, req.data])
         local_storage = await page_obj.evaluate("() => window.localStorage")
         sign_result: Dict = xhs_local_js_sign(
-            a1=self._get_a1_params(config.xhs_fixed_cookie),
-            b1=local_storage.get("b1", ""),
+            a1=self._get_a1_params(req.cookies),
+            b1="I38rHdgsjopgIvesdVwgIC+oIELmBZ5e3VwXLgFTIxS3bqwErFeexd0ekncAzMFYnqthIhJeSnMDKutRI3KsYorWHPtGrbV0P9WfIi/eWc6eYqtyQApPI37ekmR1QL+5Ii6sdnoeSfqYHqwl2qt5B0DoIvMzOZQqZVw7IxOeTqwr4qtiIkrOIi/skccxICLdI3Oe0utl2ADZsLveDSKsSPw5IEvsiutJOqw8BVwfPpdeTDWOIx4VIiu6ZPwbPut5IvlaLbgs3qtxIxes1VwHIkumIkIyejgsY/WTge7sjutKrZgedWI9gfKeYWZGI36eWPwyIEJefut0ocVAPBLLI3Aeiqt3cZ7sVom4IESyIhEqQd4AICY24F4gIiifpVwAICZVJo3sWWJs1qwiIvdef97e0ekKIi/e1piS8qwUIE7s1fds6WAeiVwqed5sdut3IxILbd6sdqtDbgKs0PwgIv8aI3z5rqwGBVtwzfTsKD7sdBdskut+Iioed/As1SiiIkKs0F6s3nVuIkge1Pt0IkVkwPwwNVtMI3/e1qtdIkKs1VwVIEesdutA+qwKsuw7IvrRIxDgJfIj2IJexVtVIhiKIi6eDVw/bz4zLadsYjmfIkWo4VtPmVw5IvAe3qtk+LJeTl5sTSEyIEJekdgs3PtsnPwqI35sSPt0Ih/sV04TIk0ejjNsfqw7Iv3sVut04B8qIkWyIvKsxFOekzNsdAKsYPtKIiMFI3MurVtKIvzjIh6s6lFut//sWqtaI3IYbuwl",
             x_s=encrypt_params.get("X-s", ""),
             x_t=str(encrypt_params.get("X-t", ""))
         )
