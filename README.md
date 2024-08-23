@@ -46,11 +46,6 @@ docker build -t mediacrawler_signsrv .
 docker run -p 8989:8989 -e LOGGER_LEVEL=ERROR mediacrawler_signsrv
 ```
 
-
-## API文档
-![img.png](img.png)
-链接: https://apifox.com/apidoc/shared-63dfb106-faf1-4246-96d1-f3c9be38e6bd?pwd=Sqv8cwYF  访问密码: Sqv8cwYF
-
 ## 项目目录结构说明
 ```
 MediaCrawlerPro-SignSrv 目录结构说明
