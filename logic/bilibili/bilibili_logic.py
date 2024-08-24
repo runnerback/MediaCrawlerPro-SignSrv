@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 import logging
 from abc import ABC, abstractmethod
+from typing import Tuple
 
 from playwright.async_api import Page
 from tenacity import RetryError, retry, stop_after_attempt, wait_fixed
@@ -64,7 +65,7 @@ class BilibiliPythonSign(AbstractBilibiliSign):
         self._cache = CacheFactory.create_cache(cache_type="memory")
         self._defaut_cache_expire_time = ONE_MINUTE * 10
 
-    async def _get_img_sub_key(self, req: BilibliSignRequest) -> tuple[str, str]:
+    async def _get_img_sub_key(self, req: BilibliSignRequest) -> Tuple[str, str]:
         """
         获取图片加密盐值
         Args:
