@@ -3,6 +3,7 @@ from apis.base_handler import PongHandler
 from apis.bilibili import BilibiliSignHandler
 from apis.douyin import DouyinSignHandler
 from apis.xiaohongshu import XhsSignHandler, XhsUpdateSignBrowserCookies
+from apis.zhihu import ZhihuSignHandler
 
 url_handlers = [
     # pong api
@@ -17,4 +18,7 @@ url_handlers = [
 
     # bilibili sign server api
     (r"/signsrv/v1/bilibili/sign", BilibiliSignHandler),
+
+    # zhihu sign server api
+    (r"/signsrv/v1/zhihu/sign", ZhihuSignHandler),
 ]

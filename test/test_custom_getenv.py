@@ -3,6 +3,7 @@ import unittest
 
 from pkg.utils import custom_getenv
 
+
 class TestCustomGetenv(unittest.TestCase):
 
     def setUp(self):
