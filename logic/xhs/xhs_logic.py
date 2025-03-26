@@ -11,8 +11,9 @@
 
 # -*- coding: utf-8 -*-
 import json
+import hashlib
 from abc import ABC, abstractmethod
-from typing import Dict
+from typing import Dict, Optional
 
 import execjs
 from playwright.async_api import Page
@@ -78,7 +79,16 @@ class XhsPlaywrightSign(AbstractXhsSign):
 
 class XhsJavascriptSign(AbstractXhsSign):
     def __init__(self):
-        self.xhs_sign_obj = execjs.compile(open('pkg/js/xhs.js', encoding='utf-8').read())
+        self.xhs_xs_sign_obj = execjs.compile(open('pkg/js/xhs/xhs_xs.js', encoding='utf-8').read())
+        self.xhs_xmns_sign_obj = execjs.compile(open('pkg/js/xhs/xhs_xmns.js', encoding='utf-8').read())
+
+    @staticmethod
+    def _make_md5_paramsd(api: str, data: Optional[Dict]):
+        data_json_str = ""
+        if data and isinstance(data, dict):
+            data_json_str = json.dumps(data, separators=(",", ":"), ensure_ascii=False)
+        "".join([api, data_json_str])
+        return hashlib.md5(data_json_str.encode()).hexdigest()
 
     @retry(stop=stop_after_attempt(3), wait=wait_fixed(0.5))
     async def sign(self, req: XhsSignRequest, force_init: bool = False) -> XhsSignResponse:
@@ -88,12 +98,14 @@ class XhsJavascriptSign(AbstractXhsSign):
         :param force_init:
         :return:
         """
-        sign_reslut = self.xhs_sign_obj.call('sign', req.uri, req.data, req.cookies)
+        sign_reslut = self.xhs_xs_sign_obj.call('sign', req.uri, req.data, req.cookies)
+        x_mns = self.xhs_xmns_sign_obj.call("window.getMnsToken", req.uri, req.data, self._make_md5_paramsd(req.uri, req.data))
         return XhsSignResponse(
             x_s=sign_reslut.get("x-s"),
             x_t=sign_reslut.get("x-t"),
             x_s_common=sign_reslut.get("x-s-common"),
-            x_b3_traceid=sign_reslut.get("x-b3-traceid")
+            x_b3_traceid=sign_reslut.get("x-b3-traceid"),
+            x_mns=x_mns
         )
 
 

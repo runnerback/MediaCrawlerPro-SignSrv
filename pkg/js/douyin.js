@@ -1,5 +1,14 @@
 // All the content in this article is only for learning and communication use, not for any other purpose, strictly prohibited for commercial use and illegal use, otherwise all the consequences are irrelevant to the author!
 // copy from https://github.com/ShilongLee/Crawler/tree/main/lib/js thanks for ShilongLee
+// 声明：本代码仅供学习和研究JS逆向目的使用。使用者应遵守以下原则：  
+// 1. 不得用于任何商业用途。  
+// 2. 使用时应遵守目标平台的使用条款和robots.txt规则。  
+// 3. 不得进行大规模爬取或对平台造成运营干扰。  
+// 4. 应合理控制请求频率，避免给目标平台带来不必要的负担。   
+// 5. 不得用于任何非法或不当的用途。
+//   
+// 详细许可条款请参阅项目根目录下的LICENSE文件。  
+// 使用本代码即表示您同意遵守上述原则和LICENSE中的所有条款。  
 function rc4_encrypt(plaintext, key) {
     var s = [];
     for (var i = 0; i < 256; i++) {
@@ -62,13 +71,13 @@ function reset() {
 function write(e) {
     var a = "string" == typeof e ? function (e) {
         n = encodeURIComponent(e)['replace'](/%([0-9A-F]{2})/g, (function (e, r) {
-                return String['fromCharCode']("0x" + r)
-            }
+            return String['fromCharCode']("0x" + r)
+        }
         ))
             , a = new Array(n['length']);
         return Array['prototype']['forEach']['call'](n, (function (e, r) {
-                a[r] = e.charCodeAt(0)
-            }
+            a[r] = e.charCodeAt(0)
+        }
         )),
             a
     }(e) : e;
@@ -96,7 +105,7 @@ function sum(e, t) {
             i += se(this['reg'][f]['toString'](16), 8, "0")
     } else
         for (i = new Array(32),
-                 f = 0; f < 8; f++) {
+            f = 0; f < 8; f++) {
             var c = this.reg[f];
             i[4 * f + 3] = (255 & c) >>> 0,
                 c >>>= 8,
@@ -248,7 +257,7 @@ function generate_rc4_bb_str(url_search_params, user_agent, window_env_str, suff
      * 2: 对后缀两次sm3之的结果
      * 3: 对ua处理之后的结果
      */
-        // url_search_params两次sm3之的结果
+    // url_search_params两次sm3之的结果
     let url_search_params_list = sm3.sum(sm3.sum(url_search_params + suffix))
     // 对后缀两次sm3之的结果
     let cus = sm3.sum(sm3.sum(suffix))
