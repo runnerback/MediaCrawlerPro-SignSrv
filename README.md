@@ -47,7 +47,7 @@ python app.py
 ### Docker安装
 ```shell
 docker build -t mediacrawler_signsrv .
-docker run -p 8989:8989 -e LOGGER_LEVEL=ERROR mediacrawler_signsrv
+docker run -p 8989:8989 -e LOGGER_LEVEL=INFO mediacrawler_signsrv
 ```
 
 ## 项目目录结构说明
