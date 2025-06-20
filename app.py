@@ -90,7 +90,7 @@ async def app_init():
     for handler in logging.getLogger().handlers:
         handler.addFilter(log_filter)
 
-    # 将项目根目录添加到sys.path
+    # 将项目根目录添加到sys.path 
     project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
     sys.path.insert(0, project_root)
 
