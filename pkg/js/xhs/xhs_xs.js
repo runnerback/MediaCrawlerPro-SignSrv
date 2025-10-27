@@ -10,6 +10,7 @@
 
 // 提供者: https://github.com/GithubLinfuxi
 // 感谢linfuxi
+// updated by: @relakkes
 
 const crypto = require('crypto');
 // const { generateTraceId,traceId } = require('./x3.js');
@@ -1539,8 +1540,21 @@ function get_trace_id() {
     return t
 }
 
-function sign(api, params, a1) {
+// 从cookies中获取a1参数
+function get_a1_params(cookies_str){
+    let cookies = cookies_str.split(';')
+    let a1 = ''
+    for (let i = 0; i < cookies.length; i++) {
+      if (cookies[i].indexOf('a1=') != -1) {
+        a1 = cookies[i].split('=')[1]
+      }
+    }
+    return a1
+}
 
+
+function sign(api, params, cookies) {
+    const a1 = get_a1_params(cookies)
     return {
         "x-s": seccore_signv2(api, params),
         "x-t": Date.now(),
