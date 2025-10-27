@@ -12,12 +12,24 @@
 # -*- coding: utf-8 -*-
 import json
 import hashlib
+import os
+import sys
 from abc import ABC, abstractmethod
 from typing import Dict, Optional
 
 import execjs
 from playwright.async_api import Page
 from tenacity import RetryError, retry, stop_after_attempt, wait_fixed
+
+# 在 Windows 上设置环境变量，确保 Node.js 使用 UTF-8 编码
+if sys.platform == 'win32':
+    # 设置 Python IO 编码为 UTF-8
+    os.environ['PYTHONIOENCODING'] = 'utf-8'
+    # 尝试设置控制台代码页为 UTF-8 (chcp 65001)
+    try:
+        os.system('chcp 65001 >nul 2>&1')
+    except:
+        pass
 
 import config
 from constant import XHS_JAVASCRIPT_SIGN, XHS_PLAYWRIGHT_SIGN
@@ -79,8 +91,14 @@ class XhsPlaywrightSign(AbstractXhsSign):
 
 class XhsJavascriptSign(AbstractXhsSign):
     def __init__(self):
-        self.xhs_xs_sign_obj = execjs.compile(open('pkg/js/xhs/xhs_xs.js', encoding='utf-8').read())
-        self.xhs_xmns_sign_obj = execjs.compile(open('pkg/js/xhs/xhs_xmns.js', encoding='utf-8').read())
+        # 显式读取 UTF-8 编码的 JS 文件，避免 Windows 上的编码问题
+        with open('pkg/js/xhs/xhs_xs.js', 'r', encoding='utf-8') as f:
+            xs_js_code = f.read()
+        with open('pkg/js/xhs/xhs_xmns.js', 'r', encoding='utf-8') as f:
+            xmns_js_code = f.read()
+
+        self.xhs_xs_sign_obj = execjs.compile(xs_js_code)
+        self.xhs_xmns_sign_obj = execjs.compile(xmns_js_code)
 
     @staticmethod
     def _make_md5_paramsd(api: str, data: Optional[Dict]):
