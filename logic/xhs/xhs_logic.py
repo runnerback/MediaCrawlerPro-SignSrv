@@ -70,7 +70,7 @@ class XhsPlaywrightSign(AbstractXhsSign):
             x_t=str(encrypt_params.get("X-t", ""))
         )
         return XhsSignResponse(
-            x_s=sign_result.get("x-s"),
+            x_s=str(sign_result.get("x-s")),
             x_t=sign_result.get("x-t"),
             x_s_common=sign_result.get("x-s-common"),
             x_b3_traceid=sign_result.get("x-b3-traceid")
@@ -98,14 +98,12 @@ class XhsJavascriptSign(AbstractXhsSign):
         :param force_init:
         :return:
         """
-        sign_reslut = self.xhs_xs_sign_obj.call('sign', req.uri, req.data, req.cookies)
-        x_mns = self.xhs_xmns_sign_obj.call("window.getMnsToken", req.uri, req.data, self._make_md5_paramsd(req.uri, req.data))
+        sign_reslut = self.xhs_xs_sign_obj.call('sign', req.uri, req.data, req.cookies)        
         return XhsSignResponse(
             x_s=sign_reslut.get("x-s"),
-            x_t=sign_reslut.get("x-t"),
+            x_t=str(sign_reslut.get("x-t")),
             x_s_common=sign_reslut.get("x-s-common"),
             x_b3_traceid=sign_reslut.get("x-b3-traceid"),
-            x_mns=x_mns
         )
 
 
