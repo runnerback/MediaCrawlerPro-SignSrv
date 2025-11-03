@@ -77,12 +77,8 @@ class DouyinJavascriptSign(AbstractDouyinSign):
 
         Returns:
 
-        """
-
-        sign_js_name = "sign_datail"
-        if "/reply" in req.uri:
-            sign_js_name = "sign_reply"
-        a_bogus = self.douyin_sign_obj.call(sign_js_name, req.query_params, req.user_agent)
+        """                            
+        a_bogus = self.douyin_sign_obj.call("get_abogus", req.query_params, "", req.user_agent)
         return DouyinSignResponse(a_bogus=a_bogus)
 
 
