@@ -11,6 +11,7 @@
 
 # -*- coding: utf-8 -*-
 from abc import ABC, abstractmethod
+from pathlib import Path
 
 import execjs
 from playwright.async_api import Page
@@ -65,7 +66,12 @@ class DouyinPlaywrightSign(AbstractDouyinSign):
 
 class DouyinJavascriptSign(AbstractDouyinSign):
     def __init__(self):
-        self.douyin_sign_obj = execjs.compile(open('pkg/js/douyin.js', encoding='utf-8').read())
+        script_path = Path('pkg/js/douyin.js')
+        try:
+            script_content = script_path.read_text(encoding='utf-8')
+        except UnicodeDecodeError:
+            script_content = script_path.read_text(encoding='gbk')
+        self.douyin_sign_obj = execjs.compile(script_content)
 
     @retry(stop=stop_after_attempt(3), wait=wait_fixed(0.5))
     async def sign(self, req: DouyinSignRequest, force_init: bool = False) -> DouyinSignResponse:
