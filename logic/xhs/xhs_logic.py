@@ -101,7 +101,7 @@ class XhsPlaywrightSign(AbstractXhsSign):
 class XhsJavascriptSign(AbstractXhsSign):
     def __init__(self):
         # 显式读取 UTF-8 编码的 JS 文件，避免 Windows 上的编码问题
-        with open('pkg/js/xhs/xhs_xs.js', 'r', encoding='utf-8') as f:
+        with open('pkg/js/xhs/xhs_xs_new.js', 'r', encoding='utf-8') as f:
             xs_js_code = f.read()
         with open('pkg/js/xhs/xhs_xmns.js', 'r', encoding='utf-8') as f:
             xmns_js_code = f.read()
