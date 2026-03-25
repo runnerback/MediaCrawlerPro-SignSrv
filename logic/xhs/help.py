@@ -33,10 +33,10 @@ def sign(a1="", b1="", x_s="", x_t=""):
         "s0": 3,  # getPlatformCode
         "s1": "",
         "x0": "1",  # localStorage.getItem("b1b1")
-        "x1": "3.6.8",  # version
+        "x1": "4.3.3",  # version
         "x2": "Mac OS",
         "x3": "xhs-pc-web",
-        "x4": "4.20.1",
+        "x4": "6.2.0",
         "x5": a1,  # cookie of a1
         "x6": x_t,
         "x7": x_s,
