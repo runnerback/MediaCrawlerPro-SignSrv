@@ -1,3 +1,11 @@
+# MediaCrawlerPro-SignSrv（runnerback fork）
+
+> **本 fork 说明**：与上游基本一致。已 `.env` 化（移除 `config.py` 部分硬编码）。详见 [`CLAUDE.md`](CLAUDE.md)、[`.env.example`](.env.example)。
+>
+> 以下为**上游原 README**。
+
+---
+
 ## 免责声明
 
 本仓库的所有内容仅供学习使用，禁止用于商业用途。任何人或组织不得将本仓库的内容用于非法用途或侵犯他人合法权益。
