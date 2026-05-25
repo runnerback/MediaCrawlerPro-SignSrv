@@ -59,4 +59,4 @@ docker run -p 8989:8989 -e LOGGER_LEVEL=INFO mediacrawler_signsrv
 ```
 
 ## 项目目录结构说明
-[MediaCrawlerPro-SignSrv 目录结构说明](./project_tree.md)
+关键文件索引见 [`CLAUDE.md`](CLAUDE.md) 第四节"文档索引"。
