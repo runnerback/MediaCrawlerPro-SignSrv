@@ -24,6 +24,16 @@ import logging
 import os
 import sys
 
+# 优先加载 .env：APP_ENV=production 时读 .env.production，否则读 .env
+# shell 已有的环境变量优先级最高（override=False）
+from dotenv import load_dotenv
+
+_env_name = os.getenv("APP_ENV", "development")
+_env_file = ".env.production" if _env_name == "production" else ".env"
+_env_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), _env_file)
+if os.path.exists(_env_path):
+    load_dotenv(_env_path, override=False)
+
 import tornado.web
 from playwright.async_api import Playwright, async_playwright
 from tornado.options import options

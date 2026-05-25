@@ -164,3 +164,9 @@ cython_debug/
 /browser_data
 .idea
 **/.DS_Store
+# 环境变量（保留 .env.example，忽略其他）
+.env
+.env.production
+.env.local
+.env.*.local
+
