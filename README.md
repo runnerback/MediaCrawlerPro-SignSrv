@@ -15,7 +15,7 @@
 ## 项目部署安装
 
 ### 本地安装
-> python推荐版本：3.9.6， requirements.txt中的依赖包是基于这个版本的，其他版本可能会有依赖装不上问题。
+> python推荐版本：3.12，项目依赖由 uv 根据 `pyproject.toml` 和 `uv.lock` 管理。
 > 
 > 本地安装签名服务时，需要nodejs环境，版本大于等于16以上
 
@@ -32,16 +32,14 @@ cd MediaCrawlerPro
 git clone https://github.com/MediaCrawlerPro/MediaCrawlerPro-SignSrv
 cd MediaCrawlerPro-SignSrv
 
-# 创建虚拟环境并安装签名服务的依赖，
-python -m venv venv
-source venv/bin/activate
-pip install -r requirements.txt
+# 使用 uv 创建虚拟环境并安装锁定依赖
+uv sync
 ```
 
 ##### 3、启动签名服务
 > 本地安装签名服务时，需要nodejs环境，版本大于等于16以上
 ```shell
-python app.py 
+uv run app.py
 ```
 
 ### Docker安装
