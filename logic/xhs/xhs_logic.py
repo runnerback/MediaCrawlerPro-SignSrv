@@ -90,7 +90,7 @@ class XhsPlaywrightSign(AbstractXhsSign):
 class XhsJavascriptSign(AbstractXhsSign):
     """
     xhs请求签名 - 纯算法方式 (基于xhshow库)
-    使用纯Python算法还原小红书签名, 无需JS运行时或浏览器依赖
+    使用纯Python算法实现小红书签名, 无需JS运行时或浏览器依赖
     生成 XYS_ 格式签名, 内含 mns0301_ 版本签名算法
 
     致谢：

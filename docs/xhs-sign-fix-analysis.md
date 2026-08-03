@@ -1,7 +1,7 @@
 # XHS 签名 GET 请求 406 问题排查与修复全过程
 
 > 本文档记录了 XHS（小红书）签名服务中 GET 带查询参数请求返回 406 的完整排查过程。
-> 适合想深入理解签名机制、逆向分析方法论、以及如何系统性定位 bug 的同学阅读。
+> 适合想深入理解签名机制、签名机制分析方法论、以及如何系统性定位 bug 的同学阅读。
 > 所有过程仅个人学习JS签名使用，请不要用于商业用途。
 
 ## 目录
@@ -33,7 +33,7 @@
     - [结果](#结果)
     - [根因](#根因)
   - [9. 修复方案](#9-修复方案)
-    - [Monkey-Patch 修复 a3\_hash](#monkey-patch-修复-a3_hash)
+    - [方法替换 修复 a3\_hash](#方法替换-修复-a3_hash)
   - [10. 实战踩坑：URL 编码不一致](#10-实战踩坑url-编码不一致)
     - [排查](#排查)
     - [解决](#解决)
@@ -48,7 +48,7 @@
 
 ## 1. 问题背景
 
-我们的签名服务使用 [xhshow](https://github.com/Cloxl/xhshow) 开源库（纯 Python 算法还原小红书签名），为 MediaCrawlerPro 爬虫提供 `X-s`、`X-t`、`X-s-common`、`X-b3-traceid` 等请求头签名。
+我们的签名服务使用 [xhshow](https://github.com/Cloxl/xhshow) 开源库（纯 Python 算法实现小红书签名），为 MediaCrawlerPro 爬虫提供 `X-s`、`X-t`、`X-s-common`、`X-b3-traceid` 等请求头签名。
 
 签名服务对 **POST 请求**（如 feed、search、homefeed）和 **GET 无参数请求**（如 selfinfo、user/me）都能正常工作，但对 **GET 带查询参数的请求**（如 `user_posted`、`querytrending`）始终返回 HTTP **406**（Not Acceptable）。
 
@@ -61,7 +61,7 @@ GET /api/sns/web/v1/user_posted?num=30&cursor=&user_id=xxx&image_formats=jpg,web
 
 ## 2. 现象确认
 
-先用浏览器抓包获取一组有效的请求头（包含 `x-s`、`x-t` 等），然后做对照实验：
+先用浏览器网络请求分析获取一组有效的请求头（包含 `x-s`、`x-t` 等），然后做对照实验：
 
 | 测试场景 | 结果 |
 |---------|------|
@@ -298,9 +298,9 @@ xhshow 的 `build_payload_array` 对 **所有请求** 使用 `MD5(api_path)` 计
 
 ## 9. 修复方案
 
-### Monkey-Patch 修复 a3\_hash
+### 方法替换 修复 a3\_hash
 
-在签名服务启动时，对 xhshow 的 `CryptoProcessor.build_payload_array` 进行 monkey-patch：
+在签名服务启动时，对 xhshow 的 `CryptoProcessor.build_payload_array` 进行方法替换：
 
 ```python
 def _patch_xhshow_a3_hash():
@@ -361,7 +361,7 @@ def _patch_xhshow_a3_hash():
 
 ### 解决
 
-对 GET 请求，绕过 xhshow 的高层 API（`sign_headers_get`），直接使用原始 URI 作为 content\_string：
+对 GET 请求，直接调用 xhshow 的底层 API（`sign_headers_get`），直接使用原始 URI 作为 content\_string：
 
 ```python
 # 不再 parse_qs + rebuild，直接用原始 URI

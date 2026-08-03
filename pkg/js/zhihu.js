@@ -1,8 +1,8 @@
 // copy from https://github.com/tiam-bloom/zhihuQuestionAnswer/blob/main/zhihuvmp.js thanks to tiam-bloom
 // 仅供学习交流使用，严禁用于商业用途，也不要滥用，否则后果自负
 // modified by relakkes
-// 补环境版本可以查看我的知识星球文章，有一步步的就教程：https://articles.zsxq.com/id_dui2vil0ag1l.html
-// 声明：本代码仅供学习和研究JS逆向目的使用。使用者应遵守以下原则：  
+// 环境初始化版本可以查看我的知识星球文章，有一步步的就教程：https://articles.zsxq.com/id_dui2vil0ag1l.html
+// 声明：本代码仅供学习和研究JS签名目的使用。使用者应遵守以下原则：  
 // 1. 不得用于任何商业用途。  
 // 2. 使用时应遵守目标平台的使用条款和robots.txt规则。  
 // 3. 不得进行大规模爬取或对平台造成运营干扰。  

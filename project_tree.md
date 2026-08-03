@@ -36,7 +36,7 @@
 │   │   └── base_exceptions.py   # 基础异常类
 │   ├── js                       # JavaScript目录
 │   │   ├── douyin.js            # 抖音相关JS文件
-│   │   ├── stealth.min.js       # 去除浏览器自动化特征的JS
+│   │   ├── stealth.min.js       # 浏览器环境适配的JS
 │   │   ├── xhs.js               # 小红书相关JS文件
 │   │   └── zhihu.js             # 知乎相关JS文件
 │   ├── playwright               # Playwright目录

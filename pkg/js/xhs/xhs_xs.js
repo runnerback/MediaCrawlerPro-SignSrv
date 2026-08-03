@@ -1,4 +1,4 @@
-// 声明：本代码仅供学习和研究JS逆向目的使用。使用者应遵守以下原则：
+// 声明：本代码仅供学习和研究JS签名目的使用。使用者应遵守以下原则：
 // 1. 不得用于任何商业用途。
 // 2. 使用时应遵守目标平台的使用条款和robots.txt规则。
 // 3. 不得进行大规模爬取或对平台造成运营干扰。
@@ -374,7 +374,7 @@ screen = watch(screen, 'screen');
 localStorage = watch(localStorage, 'localStorage');
 
 // // console.log(2222222)
-// //导入jsvmp 代码
+// //导入签名执行核心 代码
 // require('./source.js')
 
 var _0xfd85 = ['kxVJz', 'EykqE', 'PLNSk', 'LpROR', 'tjfvb', 'mYTOd', 'znSjb', 'RLlLy', '636114KlrxSk', 'ClbcX', 'KqWJi', 'WVrbC', 'NTCNi', 'tIYhn', 'xjyxx', 'rzATV', 'DmgVV', 'EJmtc', 'ehfCV', 'XszMA', 'fiqzD', 'jIQot', 'QCGrt', 'ojUyJ', 'GLoZA', 'yGeby', 'bind', 'jkYhW', 'abrkZ', 'aGTbE', 'rkjEs', 'call', 'kxBDp', 'VGzNL', '424185BPtkkX', 'GPjgb', 'fHwbo', '756046EoBYqC', 'split', 'setPrototypeOf', 'jlYWy', 'iXBHe', 'suuJY', 'uMyec', 'ynhUO', 'zghUq', 'gOpAw', 'olQKB', 'dXrru', 'keys', 'RYNUJ', 'zfcmp', 'vCigT', 'nYwkS', 'mWFZE', 'xtZnL', 'function', 'WyrDc', '__bc', 'shjWU', 'usZZl', 'ebnAC', '5|3|1|2|0|4', 'Xikgw', 'AiMzZ', 'sbQoQ', '__proto__', 'daddZ', 'cUpui', 'bwPHC', 'isArray', 'GIznI', 'tCpby', 'UhigJ', 'CeQNC', 'yDOVd', 'eSQvy', 'fromCharCode', 'UCKBi', 'KKwAP', 'PEyuM', 'Bnmeb', 'MRuPt', 'iWiid', 'yJauB', 'DMIBp', 'LmMIp', 'ΙIΙ', '1212853YGssiG', 'IΙΙ', 'WUeoK', 'fJyGR', 'construct', 'MoWjz', 'akgbm', 'VDegY', 'aMKCy', 'slice', 'OJXjI', 'xbxzE', 'from', 'RPZQM', 'prototype', 'QdVWO', 'toString', 'OrSsS', 'ΙII', 'AfIzU', 'push', 'wEAaW', 'err-209e10:\x20+\x20', 'LzyvM', 'apply', 'TdsBX', 'knaeb', 'JcyTO', 'AVFTc', '991Bmjgnh', 'XQKeK', 'XncEX', 'UpknJ', 'iterator', 'EKTaQ', 'Wpzys', 'IΙI', 'err:d93135:', 'fqjvV', 'Gcizu', 'TVAAi', 'VjfEx', 'Sipuw', 'sham', 'hwbPl', 'kgeKn', 'pNSgY', 'JLxZW', 'LUdqz', 'RodTi', 'VNhLe', '[object\x20Arguments]', 'URmqq', 'JuHZj', 'EmoBE', 'XFvfa', 'apNNT', 'IkilA', 'KxKGa', 'Jbfuv', 'hQhjF', 'length', 'sjUOb', 'KPlSm', 'YtMuU', 'XyuEj', 'YVkxB', 'ysnbE', 'lQiVY', 'ZUDSo', 'AlLLY', '1KfZFyL', 'gHiWR', 'Lhsav', 'Asykw', 'glkyV', 'kTylF', 'MuBdQ', 'undefined', '188153jbFtxE', 'tYAYL', '583QERUBO', 'oxklz', 'IIΙ', 'LTHaV', 'samrP', 'xnhSK', 'meDDa', '305166vzVPkQ', 'OYVXR', 'AnaOX', 'xHbKj'];
