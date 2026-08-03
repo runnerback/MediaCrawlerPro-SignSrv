@@ -22,6 +22,7 @@
 from apis.base_handler import PongHandler
 from apis.bilibili import BilibiliSignHandler
 from apis.douyin import DouyinSignHandler
+from apis.ks import KsSignHandler
 from apis.xiaohongshu import XhsSignHandler, XhsUpdateSignBrowserCookies
 from apis.zhihu import ZhihuSignHandler
 
@@ -41,4 +42,7 @@ url_handlers = [
 
     # zhihu sign server api
     (r"/signsrv/v1/zhihu/sign", ZhihuSignHandler),
+
+    # ks sign server api
+    (r"/signsrv/v1/ks/sign", KsSignHandler),
 ]
