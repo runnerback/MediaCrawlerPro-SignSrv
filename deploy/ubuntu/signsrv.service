@@ -1,0 +1,15 @@
+[Unit]
+Description=MediaCrawlerPro SignSrv (request signing for bili / xhs / dy / zhihu; :8991 on Ubuntu since 2026-09-24 — 8989 is whisper-srv here)
+After=network-online.target
+
+[Service]
+User=zhang
+WorkingDirectory=/data/mediacrawler/MediaCrawlerPro-SignSrv
+# .env 由 app.py 自己用 python-dotenv 读取；PyExecJS 需要 node（/usr/local/bin）
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+ExecStart=/data/mediacrawler/MediaCrawlerPro-SignSrv/.venv/bin/python app.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

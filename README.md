@@ -2,6 +2,8 @@
 
 > **本 fork 说明**：与上游基本一致。已 `.env` 化（移除 `config.py` 部分硬编码）。详见 [`CLAUDE.md`](CLAUDE.md)、[`.env.example`](.env.example)。
 >
+> **部署（2026-09-24）**：常驻 Ubuntu，`bash deploy-ubuntu.sh`（systemd `signsrv`，端口 8991）。
+>
 > 以下为**上游原 README**。
 
 ---

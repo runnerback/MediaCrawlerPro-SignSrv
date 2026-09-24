@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# SignSrv 部署到 Ubuntu（2026-09-24）：rsync → ubuntu:/data/mediacrawler/MediaCrawlerPro-SignSrv，
+#   uv 管理的 Python 3.12 建 .venv（requires-python >= 3.12；Ubuntu 系统 python 3.14 没有 ensurepip，/opt/python311 版本不够），
+#   装依赖（Playwright 浏览器仅 SIGN_TYPE=playwright 时安装），装 / 更新 systemd 单元 signsrv，重启，探活 /signsrv/pong。
+#   bash deploy-ubuntu.sh            # UB 默认 ssh 别名 ubuntu
+# 前置：Ubuntu 上 .env 按机维护（APP_PORT=8991、playwright_headless=true），不在 rsync 范围。
+# 消费方：同机 serve.py（SIGN_SRV_URL=http://127.0.0.1:8991）；mac 的 main.py / serve.py 用 http://zhang-legion-y9000p-irx9.local:8991。
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")" && pwd)"
+UB=${UB:-ubuntu}
+DIR=/data/mediacrawler/MediaCrawlerPro-SignSrv
+
+echo "==> rsync → ${UB}:${DIR}（排除 venv / .venv / .env / __pycache__ / logs / dump.rdb）"
+ssh "${UB}" "mkdir -p ${DIR}"
+rsync -az --delete \
+  --exclude=venv --exclude=.venv --exclude='venvSignSrv' --exclude='.env*' --exclude=__pycache__ --exclude='*.pyc' \
+  --exclude=logs --exclude=.git --exclude=.pytest_cache --exclude=.idea --exclude=dump.rdb --exclude='*.log' \
+  "${ROOT}/" "${UB}:${DIR}/"
+
+ssh "${UB}" bash -s <<'UBEOF'
+set -e
+cd /data/mediacrawler/MediaCrawlerPro-SignSrv
+[ -f .env ] || { echo "缺 .env：先放到 /data/mediacrawler/MediaCrawlerPro-SignSrv/.env（APP_PORT=8991）再部署"; exit 1; }
+UV=$HOME/.local/bin/uv
+[ -x .venv/bin/python ] || "$UV" venv --python 3.12 -q .venv
+"$UV" pip install -q --python .venv/bin/python -r requirements.txt
+# 浏览器只在 SIGN_TYPE=playwright 时需要（javascript 模式启动不开浏览器，签名走 PyExecJS + node）。
+# 注意：Playwright 1.42 的 install-deps 清单在 Ubuntu 26.04 上找不到 libasound2（已改名 libasound2t64），
+# 真要用 playwright 模式得手动 apt 装依赖，不在本脚本范围。
+if grep -qE '^SIGN_TYPE=playwright' .env; then
+  .venv/bin/playwright install chromium >/tmp/signsrv-playwright.log 2>&1 || { tail -5 /tmp/signsrv-playwright.log; exit 1; }
+else
+  echo "  SIGN_TYPE=javascript：跳过 Playwright 浏览器安装"
+fi
+mkdir -p logs
+if ! cmp -s deploy/ubuntu/signsrv.service /etc/systemd/system/signsrv.service; then
+  sudo -n cp deploy/ubuntu/signsrv.service /etc/systemd/system/signsrv.service && sudo -n systemctl daemon-reload && sudo -n systemctl enable -q signsrv
+fi
+sudo -n systemctl restart signsrv
+for i in $(seq 1 30); do curl -s -m 2 http://127.0.0.1:8991/signsrv/pong >/dev/null 2>&1 && break; sleep 1; done
+echo "  signsrv: $(systemctl is-active signsrv)   python: $(.venv/bin/python --version)   node: $(node --version)"
+printf "  /signsrv/pong: "; curl -s -m 5 http://127.0.0.1:8991/signsrv/pong; echo
+UBEOF
+echo "==> 本机经主机名探活（mac 侧 main.py / serve.py 用这个地址）"
+curl -s -m 6 http://zhang-legion-y9000p-irx9.local:8991/signsrv/pong || echo "FAIL：本机解析不到 zhang-legion-y9000p-irx9.local"
+echo
+echo "完成"
