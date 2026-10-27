@@ -20,6 +20,8 @@
 
 # -*- coding: utf-8 -*-
 
+from typing import Dict
+
 from pydantic import BaseModel, Field
 
 
@@ -32,3 +34,16 @@ class DouyinSignRequest(BaseModel):
 
 class DouyinSignResponse(BaseModel):
     a_bogus: str = Field(..., title="a_bogus", description="a_bogus")
+
+
+class DouyinWebSignResponse(BaseModel):
+    """a_bogus + SecSDK 组合签名结果。
+
+    final_query 已包含 a_bogus / verifyFp / fp / uifid / timestamp /
+    x-secsdk-web-signature，调用方应原样拼到 ``{host}{uri}?`` 之后，
+    不要重排参数顺序。
+    """
+
+    a_bogus: str = Field(..., title="a_bogus", description="a_bogus")
+    final_query: str = Field(..., title="final_query", description="可直接用于请求的完整 query string")
+    headers: Dict[str, str] = Field(default_factory=dict, title="headers", description="SecSDK 返回的请求头")

@@ -75,7 +75,7 @@ class DouyinPlaywrightSign(AbstractDouyinSign):
 
 class DouyinJavascriptSign(AbstractDouyinSign):
     def __init__(self):
-        script_path = Path('pkg/js/douyin.js')
+        script_path = Path(__file__).resolve().parents[2] / 'pkg' / 'js' / 'douyin.js'
         try:
             script_content = script_path.read_text(encoding='utf-8')
         except UnicodeDecodeError:

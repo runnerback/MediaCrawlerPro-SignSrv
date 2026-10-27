@@ -21,7 +21,7 @@
 # -*- coding: utf-8 -*-
 from apis.base_handler import PongHandler
 from apis.bilibili import BilibiliSignHandler
-from apis.douyin import DouyinSignHandler
+from apis.douyin import DouyinSignHandler, DouyinWebSignHandler
 from apis.ks import KsSignHandler
 from apis.xiaohongshu import XhsSignHandler, XhsUpdateSignBrowserCookies
 from apis.zhihu import ZhihuSignHandler
@@ -36,6 +36,7 @@ url_handlers = [
 
     # douyin sign server api
     (r"/signsrv/v1/douyin/sign", DouyinSignHandler),
+    (r"/signsrv/v1/douyin/web_sign", DouyinWebSignHandler),
 
     # bilibili sign server api
     (r"/signsrv/v1/bilibili/sign", BilibiliSignHandler),

@@ -20,3 +20,4 @@
 
 # -*- coding: utf-8 -*-
 from .douyin_logic import DouyinSignLogic
+from .douyin_web_sign import DouyinWebSignLogic
