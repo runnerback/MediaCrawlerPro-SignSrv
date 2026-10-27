@@ -26,11 +26,16 @@ from tenacity import RetryError
 from apis.base_handler import TornadoBaseReqHandler
 from constant import DOUYIN_DEFAULT_SIGN_SERVER
 from constant.error_code import ApiCode
-from logic.douyin import DouyinSignLogic
-from params.douyin_sign import DouyinSignRequest, DouyinSignResponse
+from logic.douyin import DouyinSignLogic, DouyinWebSignLogic
+from params.douyin_sign import (
+    DouyinSignRequest,
+    DouyinSignResponse,
+    DouyinWebSignResponse,
+)
 
 logger = logging.getLogger(__name__)
 dy_sign_logic = DouyinSignLogic(DOUYIN_DEFAULT_SIGN_SERVER)
+dy_web_sign_logic = DouyinWebSignLogic()
 
 
 class DouyinSignHandler(TornadoBaseReqHandler):
@@ -57,3 +62,27 @@ class DouyinSignHandler(TornadoBaseReqHandler):
         except Exception as e:
             logger.error("douyin sign unkown error, error: %s", e)
             return self.return_error_info(ApiCode.EXCEPTION, errmsg="douyin sign error", extra={"error": repr(e)})
+
+
+class DouyinWebSignHandler(TornadoBaseReqHandler):
+    """a_bogus + SecSDK 组合签名（detail / post 等接口需要）。"""
+
+    request_model = DouyinSignRequest
+
+    async def post(self):
+        try:
+            req: DouyinSignRequest = self.parse_params()
+            if not req:
+                return
+
+            response: DouyinWebSignResponse = await dy_web_sign_logic.sign(req)
+            self.return_ok(data=response, msg="success")
+
+        except RetryError as e:
+            logger.error("douyin web sign error, error: %s", e.last_attempt.exception())
+            return self.return_error_info(ApiCode.EXCEPTION, errmsg="douyin web sign error",
+                                          extra={"error": repr(e.last_attempt.exception())})
+
+        except Exception as e:
+            logger.error("douyin web sign unkown error, error: %s", e)
+            return self.return_error_info(ApiCode.EXCEPTION, errmsg="douyin web sign error", extra={"error": repr(e)})
