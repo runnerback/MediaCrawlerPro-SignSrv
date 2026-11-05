@@ -1,5 +1,5 @@
 # 多阶段构建 - 从 Node.js 镜像获取 Node.js (pyexecjs 需要)
-FROM node:18-slim AS nodejs
+FROM node:22-slim AS nodejs
 
 # Builder 阶段
 FROM python:3.12-slim AS builder

@@ -20,10 +20,39 @@
 
 # -*- coding: utf-8 -*-
 import logging
+from typing import Any
 
 import httpx
 
 logger = logging.getLogger(__name__)
+
+SENSITIVE_LOG_KEYS = (
+    "authorization",
+    "bili_jct",
+    "cookie",
+    "cookies",
+    "password",
+    "passwd",
+    "secret",
+    "sessdata",
+    "token",
+)
+
+
+def _is_sensitive_key(key: Any) -> bool:
+    key_text = str(key).lower()
+    return any(sensitive_key in key_text for sensitive_key in SENSITIVE_LOG_KEYS)
+
+
+def _redact_for_log(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {
+            key: "<redacted>" if _is_sensitive_key(key) else _redact_for_log(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        return [_redact_for_log(item) for item in value]
+    return value
 
 
 class AsyncHTTPClient:
@@ -60,7 +89,7 @@ class AsyncHTTPClient:
         """
         if self.base_uri:
             url = self.base_uri + url
-        logger.info(f"Request started: {method} {url}, kwargs:{kwargs}")
+        logger.info("Request started: %s %s, kwargs:%s", method, url, _redact_for_log(kwargs))
         try:
             response = await self.client.request(method, url, **kwargs)
             logger.info(f"Request completed with status {response.status_code}")
