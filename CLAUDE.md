@@ -1,6 +1,6 @@
 # CLAUDE.md（SignSrv 项目级指引）
 
-- **版本**: v1.1
+- **文档版本**: v1.2；整理日期：2026-11-16（端口说明统一；服务未变更）
 - **更新时间**: 2026-09-24（迁 Ubuntu 常驻：systemd 单元 `signsrv`，端口 **8991**——8989 在 Ubuntu 是 whisper-srv；`bash deploy-ubuntu.sh` 部署，uv 管理的 Python 3.12 建 `.venv`，`SIGN_TYPE=javascript` 不装 Playwright 浏览器；消费方 Ubuntu 本机 serve.py 用 `http://127.0.0.1:8991`，mac 的 main.py / serve.py 用 `http://zhang-legion-y9000p-irx9.local:8991`）
 
 本文件为 Claude Code 在本仓库工作时的指引。优先级低于 `~/.claude/CLAUDE.md` 全局规则，高于默认行为。
@@ -13,20 +13,11 @@
 
 **单一职责**：只做签名计算，不持有业务资源（cookies / 代理 / 数据库连接均不在此项目）。
 
-## 二、在 MediaCrawlerPro 体系中的位置
+## 二、调用关系
 
-```
-┌─────────────────────────┐  签名  ┌────────────────┐
-│ 各类客户端              │ ────► │ SignSrv :8989  │  ← 本项目
-│ (you-get / 爬虫 / etc.) │        │ (无状态计算)   │
-└─────────────────────────┘        └────────────────┘
-                ▲ cookies/proxy ┌─────────────────────────┐
-                └──────────────►│ MediaCrawlerPro-Python  │
-                                │ 资源服务 :8990          │
-                                └─────────────────────────┘
-```
+CLI 与资源服务调用 SignSrv 获取签名；CookieBridge 提供登录态。Ubuntu SignSrv 为 **8991**，本地默认 **8989**；Ubuntu 的 8989 属于 whisper。生产状态通过 `ssh ubuntu "systemctl status signsrv"` 查看。
 
-## 三、关键命令
+## 三、本地开发命令（生产部署见顶部实施记录）
 
 ```bash
 # 启动（读 .env，默认 8989）
