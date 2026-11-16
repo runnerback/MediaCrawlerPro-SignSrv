@@ -3,18 +3,19 @@ import asyncio
 import fcntl
 import json
 import os
+import subprocess
 import time
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import VERSION
+from . import VERSION, native
 from .douyin import FILTER_LABELS, matches, parse_response, any_search_params, content_search_params
 from .models import WorkerError, validate_nas_proxy
 
 
 class Session:
-    def __init__(self, root: Path, *, nas_proxy, channel="chrome", headless=False, daily_limit=40, window_limit=12):
+    def __init__(self, root: Path, *, nas_proxy, daily_limit=40, window_limit=12):
         self.nas_proxy = validate_nas_proxy(nas_proxy)
         self.root = root
         root.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -29,12 +30,12 @@ class Session:
         self.state = json.loads(self.file.read_text()) if self.file.exists() else {"hits": [], "requests": []}
         self.state.update(paused=True, reason="进程启动，等待人工登录确认")
         self.save()
-        self.channel, self.headless = channel, headless
         self.daily_limit, self.window_limit = daily_limit, window_limit
         self.context = self.page = self.playwright = None
+        self.browser = self.native_process = None
         self.busy = False
         self.active = False
-        self.route_error = None
+        self.budget_error = None
 
     def save(self):
         temp = self.file.with_suffix(".tmp")
@@ -48,6 +49,9 @@ class Session:
 
     def status(self):
         return {"version": VERSION, "platform": "dy", "browser_open": self.context is not None,
+                "browser_mode": "native_cdp", "request_interception": False,
+                "native_running": self.native_process is not None and self.native_process.poll() is None,
+                "manual_search_blocked": False,
                 "paused": self.state["paused"], "reason": self.state["reason"], "busy": self.busy,
                 "network": {"mode": "nas", "proxy_server": self.nas_proxy},
                 "requests_today": self.today_count(), "daily_limit": self.daily_limit,
@@ -83,46 +87,62 @@ class Session:
         day = datetime.now(tz).date()
         return sum(datetime.fromtimestamp(t, tz).date() == day for t in self.state["hits"])
 
-    def consume(self):
+    def check_budget(self, required=1):
         now = time.time()
         self.state["hits"] = [t for t in self.state["hits"] if t > now - 86400]
-        if self.today_count() >= self.daily_limit or sum(t > now - 600 for t in self.state["hits"]) >= self.window_limit:
+        if self.today_count() + required > self.daily_limit or sum(t > now - 600 for t in self.state["hits"]) + required > self.window_limit:
             raise WorkerError("rate", "浏览器搜索请求预算已用完")
-        self.state["hits"].append(now)
-        self.save()  # 出网前持久化，失败请求也计数
 
-    async def route(self, route):
-        p = content_search_params(route.request.url)
-        if p is None and any_search_params(route.request.url) is not None:
-            # 热搜 / 输入建议是网页初始化依赖，暂停采集时也不拦截，避免制造“网络问题”。
-            now = time.time()
+    def request_seen(self, request):
+        """被动记账，不 abort / route，不改变缓存或 Service Worker。
+
+        人工搜索、网页预取、失败请求均计数；预算约束后续自动动作，不能撤回已发出的请求。
+        """
+        p = content_search_params(request.url)
+        now = time.time()
+        if p is None and any_search_params(request.url) is not None:
             self.state["aux_hits"] = [t for t in self.state.get("aux_hits", []) if t > now - 86400] + [now]
             self.save()
         if p is not None:
-            # 手动登录阶段和翻页均不允许后台发起搜索。
-            if not self.active or p.get("offset", ["0"]) != ["0"]:
-                if self.active:
-                    self.state.setdefault("diagnostic", {}).setdefault("blocked_searches", []).append(
-                        {"path": urlsplit(route.request.url).path, "reason": "nonzero_offset"})
-                await route.abort()
-                return
-            try:
-                self.consume()
+            self.state["hits"] = [t for t in self.state["hits"] if t > now - 86400] + [now]
+            if self.active:
                 d = self.state.setdefault("diagnostic", {})
                 d["search_requests"] = d.get("search_requests", 0) + 1
+                if p.get("offset", ["0"]) != ["0"]:
+                    d["page_prefetch_requests"] = d.get("page_prefetch_requests", 0) + 1
+            try:
+                self.check_budget(required=0)
             except WorkerError as e:
-                self.route_error = e
-                await route.abort()
-                return
-        await route.continue_()
+                self.budget_error = e
+                self.pause("浏览器实际搜索量超过预算，停止后续自动任务；人工窗口仍可使用")
+            self.save()
 
     async def close_browser(self):
-        if self.context:
-            context, self.context, self.page = self.context, None, None
-            await context.close()
+        self.context = self.page = None
+        if self.browser:
+            browser, self.browser = self.browser, None
+            try:
+                cdp = await asyncio.wait_for(browser.new_browser_cdp_session(), 2)
+                await asyncio.wait_for(cdp.send("Browser.close"), 2)
+            except Exception:
+                pass
         if self.playwright:
             driver, self.playwright = self.playwright, None
-            await driver.stop()
+            try:
+                await asyncio.wait_for(driver.stop(), 3)
+            except Exception:
+                pass
+        if self.native_process:
+            process, self.native_process = self.native_process, None
+            try:
+                await asyncio.to_thread(process.wait, timeout=3)
+            except subprocess.TimeoutExpired:
+                process.terminate()
+                try:
+                    await asyncio.to_thread(process.wait, timeout=3)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    await asyncio.to_thread(process.wait, timeout=2)
 
     async def visible_verification(self):
         """只识别可见验证容器，不求解或点击；隐藏的 SDK 预加载不算验证。"""
@@ -166,15 +186,18 @@ class Session:
             self.pause("等待人工登录或验证，并确认恢复")
             if self.context and self.page and not self.page.is_closed():
                 return {**self.status(), "busy": False}
-            await self.close_browser()
+            self.state["diagnostic"] = {"phase": "opening"}
+            if self.native_process is None or self.native_process.poll() is not None:
+                await self.close_browser()
+                self.native_process = native.launch(self.root, self.nas_proxy, inspect=True, start_blank=True)
+            if not await native.wait_ready(self.native_process):
+                self.pause("请在专用 Chrome 完成首次启动提示，再重新打开连接")
+                return {**self.status(), "busy": False}
             from playwright.async_api import async_playwright
             self.playwright = await async_playwright().start()
-            self.context = await self.playwright.chromium.launch_persistent_context(
-                str(self.root / "profile"), channel=self.channel, headless=self.headless,
-                proxy={"server": self.nas_proxy}, viewport={"width": 1440, "height": 1000}, chromium_sandbox=True,
-                service_workers="block",  # 防止 SW 请求绕过预算和到期检查
-            )
-            await self.context.route("**/*", self.route)
+            self.browser = await self.playwright.chromium.connect_over_cdp(native.CDP_URL, timeout=10000)
+            self.context = self.browser.contexts[0]
+            self.context.on("request", self.request_seen)
             self.context.on("response", self.response_seen)
             self.context.on("requestfailed", self.request_failed)
             self.page = await self.context.new_page()
@@ -184,6 +207,7 @@ class Session:
             await self.page.goto("https://www.douyin.com/jingxuan", wait_until="domcontentloaded", timeout=30000)
             self.state.setdefault("diagnostic", {})["inputs"] = await self.page.locator("input").evaluate_all(
                 "els => els.map(e => ({placeholder:e.getAttribute('placeholder'), e2e:e.getAttribute('data-e2e'), type:e.type, react_events:Object.keys(e).filter(k=>k.startsWith('__reactProps$')).flatMap(k=>Object.keys(e[k]).filter(n=>n.startsWith('on')))}))")
+            self.phase("ready")
             self.save()
             return {**self.status(), "busy": False}
         except BaseException:
@@ -246,7 +270,7 @@ class Session:
             raise WorkerError("gap", "浏览器有在途任务")
         if not self.context or not self.page or self.page.is_closed():
             raise WorkerError("login", "请先打开专用浏览器")
-        self.busy, self.active, self.route_error = True, True, None
+        self.busy, self.active, self.budget_error = True, True, None
         self.state["diagnostic"] = {"phase": "manual_observation", "search_requests": 0}
         async def no_action():
             pass
@@ -258,10 +282,10 @@ class Session:
             self.pause(e.message)
             raise
         except asyncio.CancelledError:
-            await self.close_browser()
+            self.pause("人工观察已取消；浏览器仍可正常人工使用")
             raise
         except Exception as e:
-            raise self.route_error or WorkerError("network", "人工观察窗口内未捕获目标搜索响应") from e
+            raise WorkerError("network", "人工观察窗口内未捕获目标搜索响应；浏览器未被拦截") from e
         finally:
             self.active, self.busy = False, False
             self.pause("人工对照结束，保持暂停，等待确认下一步")
@@ -274,6 +298,9 @@ class Session:
         if not self.context or not self.page or self.page.is_closed():
             self.pause("浏览器会话已关闭，请重新准备会话")
             raise WorkerError("login", "浏览器会话已关闭，请重新准备会话")
+        # 原生页面实测每屏会预取一页：首屏预留 2 次，有筛选时预留 4 次。
+        # 这是动作前的保守检查；实际请求仍由 request_seen 被动逐条记账。
+        self.check_budget(required=4 if req.publish_days else 2)
         now = time.time()
         self.state["requests"] = [r for r in self.state["requests"] if r[1] > now - 86400]
         if any(r[0] == req.request_id for r in self.state["requests"]):
@@ -284,24 +311,31 @@ class Session:
         self.state["last_started"] = now
         self.state["diagnostic"] = {"phase": "navigate", "search_requests": 0}
         self.save()
-        self.busy, self.active, self.route_error = True, True, None
+        self.busy, self.active, self.budget_error = True, True, None
         try:
             async with asyncio.timeout(38):
                 # 通过页面搜索框提交，不直接跳结果 URL（后者可能是服务端首屏渲染）。
                 search_input = await self.search_input()
                 await search_input.fill(req.query, timeout=5000)
                 self.phase("submit_search")
-                result = await self.capture(lambda: search_input.press("Enter"), req.query, 0)
+                # 精选首页 Enter 的实测没有发起搜索；使用页面上可见的搜索按钮提交。
+                result = await self.capture(lambda: self.page.get_by_text("搜索", exact=True).click(timeout=5000), req.query, 0)
                 if req.publish_days:
+                    if self.budget_error:
+                        raise self.budget_error
+                    self.check_budget(required=2)
                     self.phase("open_filter")
-                    await self.page.get_by_text("筛选", exact=True).click(timeout=5000)
+                    # 筛选容器由 mouseenter 展开；先移开，避免上次指针停留使 hover 不再触发。
+                    await self.page.mouse.move(0, 0)
+                    await self.page.get_by_text("筛选", exact=True).hover(timeout=5000)
+                    await self.page.get_by_text(FILTER_LABELS[req.publish_days], exact=True).wait_for(state="visible", timeout=5000)
                     self.phase("select_filter")
                     result = await self.capture(
                         lambda: self.page.get_by_text(FILTER_LABELS[req.publish_days], exact=True).click(timeout=5000),
                         req.query, req.publish_days,
                     )
-                if self.route_error:
-                    raise self.route_error
+                if self.budget_error:
+                    raise self.budget_error
                 result["data"] = result["data"][:req.limit]
                 self.phase("complete")
                 self.save()
@@ -326,18 +360,12 @@ class Session:
             except Exception:
                 self.state["diagnostic"]["page_inspection"] = "unavailable"
             error = (WorkerError("risk", "专用浏览器出现验证界面，请人工处理") if verification else
-                     self.route_error or WorkerError("network", f"浏览器操作失败（{phase}），请检查会话"))
+                     self.budget_error or WorkerError("network", f"浏览器操作失败（{phase}），请检查会话"))
             self.pause(error.message)
-            # 暂停搜索并在 finally 停止页面加载，保留窗口供人工观察；断连取消仍关闭浏览器。
+            # 只暂停自动任务，保留页面供人工观察；断连取消自动任务仍关闭专用浏览器。
             raise error from e
         finally:
             self.active, self.busy = False, False
-            # 停止页面后续加载，避免超时、解析失败后继续出网；验证页保留给人工。
-            if self.page and not self.page.is_closed():
-                try:
-                    await self.page.evaluate("window.stop()")
-                except Exception:
-                    self.pause("浏览器已断开")
 
     async def close(self):
         await self.close_browser()

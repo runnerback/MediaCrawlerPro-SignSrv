@@ -7,7 +7,7 @@ from .models import WorkerError
 PATHS = {"/aweme/v1/web/general/search/stream/", "/aweme/v1/web/general/search/single/"}
 AUXILIARY_SEARCH_PATHS = {"/aweme/v1/web/hot/search/list/", "/aweme/v1/web/search/sug/"}
 FILTER_LABELS = {1: "一天内", 7: "一周内", 180: "半年内"}
-ADAPTER_VERSION = "dy-web-search-20261116.1"
+ADAPTER_VERSION = "dy-web-search-20261116.2"
 
 
 def search_params(url):

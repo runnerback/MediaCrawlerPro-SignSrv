@@ -1,11 +1,13 @@
 """离线测试：无真实 cookie、无平台请求、状态只写 TemporaryDirectory。"""
 import asyncio
 import json
+import subprocess
 import tempfile
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import AsyncMock
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 from urllib.parse import urlencode
 
 from tornado.testing import AsyncHTTPTestCase, gen_test
@@ -105,14 +107,18 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
 
     def ready(self):
         self.s.context = AsyncMock()
+        self.s.browser = AsyncMock()
         self.s.page = AsyncMock()
         self.s.page.is_closed = lambda: False
         self.s.page.url = "https://www.douyin.com/jingxuan"
         self.s.page.locator = lambda selector: AsyncMock()
         self.s.state["paused"] = False
 
+    def record(self, offset=0):
+        self.s.request_seen(SimpleNamespace(url=f"https://www.douyin.com/aweme/v1/web/general/search/single/?offset={offset}"))
+
     async def test_restart_keeps_budget_and_pauses(self):
-        self.s.consume()
+        self.record()
         self.s.state["paused"] = False
         self.s.save()
         await self.s.close()
@@ -137,10 +143,41 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_budget_limit(self):
         self.s.window_limit = 2
-        self.s.consume(); self.s.consume()
+        self.record(); self.record()
         with self.assertRaises(WorkerError) as e:
-            self.s.consume()
+            self.s.check_budget()
         self.assertEqual(e.exception.kind, "rate")
+
+    async def test_manual_over_budget_is_counted_and_only_pauses_automation(self):
+        self.s.window_limit = 1
+        self.record(); self.record()
+        self.assertEqual(self.s.today_count(), 2)
+        self.assertTrue(self.s.state["paused"])
+        self.assertFalse(self.s.status()["manual_search_blocked"])
+        self.assertEqual(self.s.budget_error.kind, "rate")
+
+    async def test_workflow_budget_checked_before_navigation(self):
+        self.ready()
+        self.s.daily_limit = 1
+        self.s.capture = AsyncMock()
+        with self.assertRaises(WorkerError) as e:
+            await self.s.search(self.request(publish_days=7))
+        self.assertEqual(e.exception.kind, "rate")
+        self.s.page.goto.assert_not_awaited()
+        self.s.capture.assert_not_called()
+
+    async def test_prefetch_uses_budget_before_filter(self):
+        self.ready()
+        self.s.window_limit = 4
+        async def first_screen(*args):
+            self.record(); self.record(offset=10); self.record(offset=20)
+            return {"data": [row()]}
+        self.s.capture = AsyncMock(side_effect=first_screen)
+        with self.assertRaises(WorkerError) as e:
+            await self.s.search(self.request(publish_days=7))
+        self.assertEqual(e.exception.kind, "rate")
+        self.s.capture.assert_awaited_once()
+        self.s.page.get_by_text.assert_not_called()
 
     async def test_success_and_replay_rejected(self):
         self.ready()
@@ -164,15 +201,17 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.s.capture = AsyncMock(side_effect=TimeoutError())
         self.s.visible_verification = AsyncMock(return_value=True)
         context = self.s.context
+        browser = self.s.browser
         with self.assertRaises(WorkerError) as e:
             await self.s.search(self.request())
         self.assertEqual(e.exception.kind, "risk")
         self.assertTrue(self.s.state["paused"])
         context.close.assert_not_awaited()
+        browser.new_browser_cdp_session.assert_not_awaited()
 
     async def test_cancellation_closes_browser(self):
         self.ready()
-        context = self.s.context
+        browser = self.s.browser
         started = asyncio.Event()
         async def block(*args):
             started.set()
@@ -183,7 +222,7 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         task.cancel()
         with self.assertRaises(asyncio.CancelledError):
             await task
-        context.close.assert_awaited_once()
+        browser.new_browser_cdp_session.return_value.send.assert_awaited_once_with("Browser.close")
         self.assertTrue(self.s.state["paused"])
         self.assertFalse(self.s.busy)
 
@@ -191,21 +230,15 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             SearchRequest(query="test", request_id="test-proxy-01", proxy={"url": "http://localhost:1234", "expires_at": 9999999999})
 
-    async def test_background_and_pagination_blocked(self):
-        route = AsyncMock()
-        route.request.url = "https://www.douyin.com/aweme/v1/web/general/search/single/?offset=10"
-        self.s.active = True
-        await self.s.route(route)
-        route.abort.assert_awaited_once()
-        self.assertEqual(self.s.today_count(), 0)
+    async def test_idle_manual_search_and_prefetch_are_observed_not_blocked(self):
+        self.record(offset=10)
+        self.assertEqual(self.s.today_count(), 1)
+        self.assertFalse(self.s.status()["request_interception"])
+        self.assertFalse(self.s.status()["manual_search_blocked"])
 
     async def test_paused_session_allows_page_search_dependencies(self):
         for path in ("hot/search/list/", "search/sug/"):
-            route = AsyncMock()
-            route.request.url = "https://www.douyin.com/aweme/v1/web/" + path
-            await self.s.route(route)
-            route.continue_.assert_awaited_once()
-            route.abort.assert_not_awaited()
+            self.s.request_seen(SimpleNamespace(url="https://www.douyin.com/aweme/v1/web/" + path))
         self.assertEqual(self.s.today_count(), 0)
         self.assertEqual(len(self.s.state["aux_hits"]), 2)
 
@@ -215,8 +248,27 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.s.capture = AsyncMock(return_value={"data": []})
         await self.s.observe(self.request())
         self.s.page.goto.assert_not_awaited()
+        self.s.page.evaluate.assert_not_awaited()
         self.assertTrue(self.s.state["paused"])
         self.assertFalse(self.s.active)
+
+    async def test_observe_cancel_does_not_close_manual_browser(self):
+        self.ready()
+        browser = self.s.browser
+        self.s.capture = AsyncMock(side_effect=asyncio.CancelledError)
+        with self.assertRaises(asyncio.CancelledError):
+            await self.s.observe(self.request())
+        browser.new_browser_cdp_session.assert_not_awaited()
+        self.assertIsNotNone(self.s.page)
+        self.assertTrue(self.s.state["paused"])
+
+    async def test_startup_process_terminated_if_cdp_not_ready(self):
+        process = Mock()
+        process.wait.side_effect = [subprocess.TimeoutExpired("chrome", 3), 0]
+        self.s.native_process = process
+        await self.s.close_browser()
+        process.terminate.assert_called_once()
+        process.kill.assert_not_called()
 
 
 class HTTPTests(AsyncHTTPTestCase):

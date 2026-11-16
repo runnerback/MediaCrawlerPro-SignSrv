@@ -11,10 +11,40 @@ UB=${UB:-ubuntu}
 DIR=/data/mediacrawler/MediaCrawlerPro-SignSrv
 
 # 独立浏览器服务仅同步自己的代码，不触碰 signsrv 进程、依赖或 .env。
-if [[ "${1:-}" == "browser-worker" ]]; then
+if [[ "${1:-}" == "browser-worker" || "${1:-}" == "browser-manual" || "${1:-}" == "browser-observe" ]]; then
+  if [[ "${DRY_RUN:-0}" == "1" ]]; then
+    rsync -azcn --delete --itemize-changes --exclude=__pycache__ "${ROOT}/browser_worker/" "${UB}:${DIR}/browser_worker/"
+    rsync -azcn --itemize-changes "${ROOT}/deploy/ubuntu/mediacrawler-browser.service" "${UB}:${DIR}/deploy/ubuntu/"
+    rsync -azcn --itemize-changes "${ROOT}/CLAUDE.md" "${ROOT}/deploy-ubuntu.sh" "${UB}:${DIR}/"
+    rsync -azcn --itemize-changes "${ROOT}/docs/browser-worker.md" "${UB}:${DIR}/docs/"
+    exit 0
+  fi
+  # 两种模式共用原专用 profile；不抢占对方窗口或日常 Chrome。
+  OTHER=mediacrawler-browser-manual
+  [[ "$1" != "browser-worker" ]] && OTHER=mediacrawler-browser
+  ssh "${UB}" "if systemctl is-active --quiet ${OTHER}; then echo '${OTHER} 仍在运行，请先结束当前对照'; exit 1; fi"
   ssh "${UB}" "mkdir -p ${DIR}/browser_worker ${DIR}/deploy/ubuntu"
   rsync -az --delete --exclude=__pycache__ "${ROOT}/browser_worker/" "${UB}:${DIR}/browser_worker/"
   rsync -az "${ROOT}/deploy/ubuntu/mediacrawler-browser.service" "${UB}:${DIR}/deploy/ubuntu/"
+  rsync -az "${ROOT}/CLAUDE.md" "${ROOT}/deploy-ubuntu.sh" "${UB}:${DIR}/"
+  rsync -az "${ROOT}/docs/browser-worker.md" "${UB}:${DIR}/docs/"
+  if [[ "$1" != "browser-worker" ]]; then
+    INSPECT=false
+    [[ "$1" == "browser-observe" ]] && INSPECT=true
+    ssh "${UB}" bash -s -- "$INSPECT" <<'MANUAL'
+set -euo pipefail
+test -f /etc/mediacrawler-browser.env
+CHROME_ARGS=()
+[[ "$1" == "true" ]] && CHROME_ARGS+=(--inspect)
+sudo -n systemd-run --unit=mediacrawler-browser-manual --collect \
+  --property=User=zhang --property=WorkingDirectory=/data/mediacrawler/MediaCrawlerPro-SignSrv \
+  --property=EnvironmentFile=/etc/mediacrawler-browser.env --property=UMask=0077 \
+  --property=KillMode=mixed --property=TimeoutStopSec=20 --property=Restart=no \
+  /data/mediacrawler/MediaCrawlerPro-SignSrv/.venv/bin/python -m browser_worker.manual "${CHROME_ARGS[@]}"
+systemctl is-active mediacrawler-browser-manual
+MANUAL
+    exit 0
+  fi
   ssh "${UB}" bash -s <<'BROWSER'
 set -euo pipefail
 cd /data/mediacrawler/MediaCrawlerPro-SignSrv
@@ -28,7 +58,7 @@ systemctl is-active mediacrawler-browser
 BROWSER
   exit 0
 fi
-[[ $# -eq 0 ]] || { echo '用法: bash deploy-ubuntu.sh [browser-worker]'; exit 2; }
+[[ $# -eq 0 ]] || { echo '用法: bash deploy-ubuntu.sh [browser-worker|browser-manual|browser-observe]'; exit 2; }
 
 echo "==> rsync → ${UB}:${DIR}（排除 venv / .venv / .env / __pycache__ / logs / dump.rdb）"
 ssh "${UB}" "mkdir -p ${DIR}"

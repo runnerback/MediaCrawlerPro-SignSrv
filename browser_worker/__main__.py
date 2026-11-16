@@ -81,8 +81,7 @@ async def main():
     if len(token) < 32:
         raise RuntimeError("BROWSER_WORKER_TOKEN 至少 32 位")
     session = Session(Path(os.environ.get("BROWSER_WORKER_DATA", "/var/lib/mediacrawler-browser/dy")),
-                      nas_proxy=os.environ.get("BROWSER_NAS_PROXY_URL", ""),
-                      channel=os.environ.get("BROWSER_CHANNEL", "chrome"))
+                      nas_proxy=os.environ.get("BROWSER_NAS_PROXY_URL", ""))
     server = tornado.httpserver.HTTPServer(application(session, token), max_body_size=16 * 1024)
     server.listen(int(os.environ.get("BROWSER_WORKER_PORT", "8992")), address="127.0.0.1")
     stop = asyncio.Event()
