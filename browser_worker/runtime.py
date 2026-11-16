@@ -318,8 +318,8 @@ class Session:
                 search_input = await self.search_input()
                 await search_input.fill(req.query, timeout=5000)
                 self.phase("submit_search")
-                # 精选首页 Enter 的实测没有发起搜索；使用页面上可见的搜索按钮提交。
-                result = await self.capture(lambda: self.page.get_by_text("搜索", exact=True).click(timeout=5000), req.query, 0)
+                # 定位实际按钮并保留正常按下 / 释放间隔；瞬时点文字在重启后实测未触发搜索。
+                result = await self.capture(lambda: self.page.get_by_role("button", name="搜索", exact=True).click(delay=100, timeout=5000), req.query, 0)
                 if req.publish_days:
                     if self.budget_error:
                         raise self.budget_error

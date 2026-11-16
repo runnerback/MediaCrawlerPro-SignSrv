@@ -10,6 +10,15 @@ ROOT="$(cd "$(dirname "$0")" && pwd)"
 UB=${UB:-ubuntu}
 DIR=/data/mediacrawler/MediaCrawlerPro-SignSrv
 
+# 部署记录回写后只同步文档，不为更新记录重启已经验收的浏览器。
+if [[ "${1:-}" == "docs" ]]; then
+  DOC_ARGS=(-azc)
+  [[ "${DRY_RUN:-0}" == "1" ]] && DOC_ARGS+=(--dry-run --itemize-changes)
+  rsync "${DOC_ARGS[@]}" "${ROOT}/CLAUDE.md" "${ROOT}/deploy-ubuntu.sh" "${UB}:${DIR}/"
+  rsync "${DOC_ARGS[@]}" "${ROOT}/docs/browser-worker.md" "${UB}:${DIR}/docs/"
+  exit 0
+fi
+
 # 独立浏览器服务仅同步自己的代码，不触碰 signsrv 进程、依赖或 .env。
 if [[ "${1:-}" == "browser-worker" || "${1:-}" == "browser-manual" || "${1:-}" == "browser-observe" ]]; then
   if [[ "${DRY_RUN:-0}" == "1" ]]; then
@@ -58,7 +67,7 @@ systemctl is-active mediacrawler-browser
 BROWSER
   exit 0
 fi
-[[ $# -eq 0 ]] || { echo '用法: bash deploy-ubuntu.sh [browser-worker|browser-manual|browser-observe]'; exit 2; }
+[[ $# -eq 0 ]] || { echo '用法: bash deploy-ubuntu.sh [browser-worker|browser-manual|browser-observe|docs]'; exit 2; }
 
 echo "==> rsync → ${UB}:${DIR}（排除 venv / .venv / .env / __pycache__ / logs / dump.rdb）"
 ssh "${UB}" "mkdir -p ${DIR}"
