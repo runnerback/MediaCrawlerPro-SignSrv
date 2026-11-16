@@ -1,0 +1,50 @@
+"""仅接受有类型的动作，不提供任意 URL、JS 或 cookie 注入接口。"""
+from typing import Literal
+from urllib.parse import urlsplit
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+
+class WorkerError(Exception):
+    def __init__(self, kind: str, message: str):
+        super().__init__(message)
+        self.kind, self.message = kind, message
+
+
+class StrictModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+def validate_nas_proxy(value: str) -> str:
+    p = urlsplit(value)
+    if p.scheme != "http" or not p.hostname or not p.port or p.path not in ("", "/") or p.query or p.fragment or p.username or p.password:
+        raise ValueError("必须配置固定 NAS HTTP 代理，不允许直连、动态租约或凭证注入")
+    return value.rstrip("/")
+
+
+class SessionRequest(StrictModel):
+    platform: Literal["dy"] = "dy"
+
+
+class ResumeRequest(StrictModel):
+    platform: Literal["dy"] = "dy"
+    confirmed: Literal[True]
+
+
+class SearchRequest(SessionRequest):
+    request_id: str = Field(min_length=8, max_length=80, pattern=r"^[a-zA-Z0-9_-]+$")
+    query: str = Field(min_length=1, max_length=100)
+    publish_days: Literal[0, 1, 7, 180] = 0
+    limit: int = Field(default=20, ge=1, le=20)
+
+    @field_validator("query")
+    @classmethod
+    def clean_query(cls, value):
+        value = value.strip()
+        if not value:
+            raise ValueError("搜索词不能为空")
+        return value
+
+
+class ObserveRequest(SearchRequest):
+    confirmed: Literal[True]

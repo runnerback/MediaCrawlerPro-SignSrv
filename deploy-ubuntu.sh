@@ -10,11 +10,31 @@ ROOT="$(cd "$(dirname "$0")" && pwd)"
 UB=${UB:-ubuntu}
 DIR=/data/mediacrawler/MediaCrawlerPro-SignSrv
 
+# 独立浏览器服务仅同步自己的代码，不触碰 signsrv 进程、依赖或 .env。
+if [[ "${1:-}" == "browser-worker" ]]; then
+  ssh "${UB}" "mkdir -p ${DIR}/browser_worker ${DIR}/deploy/ubuntu"
+  rsync -az --delete --exclude=__pycache__ "${ROOT}/browser_worker/" "${UB}:${DIR}/browser_worker/"
+  rsync -az "${ROOT}/deploy/ubuntu/mediacrawler-browser.service" "${UB}:${DIR}/deploy/ubuntu/"
+  ssh "${UB}" bash -s <<'BROWSER'
+set -euo pipefail
+cd /data/mediacrawler/MediaCrawlerPro-SignSrv
+test -f /etc/mediacrawler-browser.env || { echo '缺 /etc/mediacrawler-browser.env：先配置 token 和桌面环境'; exit 1; }
+.venv/bin/python -c 'import playwright, tornado, pydantic'
+sudo -n cp deploy/ubuntu/mediacrawler-browser.service /etc/systemd/system/mediacrawler-browser.service
+sudo -n systemctl daemon-reload
+# 暂不 enable：阶段验证不自动开机运行，不切换 Python 生产入口。
+sudo -n systemctl restart mediacrawler-browser
+systemctl is-active mediacrawler-browser
+BROWSER
+  exit 0
+fi
+[[ $# -eq 0 ]] || { echo '用法: bash deploy-ubuntu.sh [browser-worker]'; exit 2; }
+
 echo "==> rsync → ${UB}:${DIR}（排除 venv / .venv / .env / __pycache__ / logs / dump.rdb）"
 ssh "${UB}" "mkdir -p ${DIR}"
 rsync -az --delete \
   --exclude=venv --exclude=.venv --exclude='venvSignSrv' --exclude='.env*' --exclude=__pycache__ --exclude='*.pyc' \
-  --exclude=logs --exclude=.git --exclude=.pytest_cache --exclude=.idea --exclude=dump.rdb --exclude='*.log' \
+  --exclude=logs --exclude=.git --exclude=.pytest_cache --exclude=.idea --exclude=dump.rdb --exclude='*.log' --exclude=browser_data \
   "${ROOT}/" "${UB}:${DIR}/"
 
 ssh "${UB}" bash -s <<'UBEOF'

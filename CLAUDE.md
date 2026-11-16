@@ -1,6 +1,6 @@
 # CLAUDE.md（SignSrv 项目级指引）
 
-- **文档版本**: v1.2；整理日期：2026-11-16（端口说明统一；服务未变更）
+- **文档版本**: v1.3；更新时间：2026-11-16（新增独立浏览器实验服务，旧签名服务不变）
 - **更新时间**: 2026-09-24（迁 Ubuntu 常驻：systemd 单元 `signsrv`，端口 **8991**——8989 在 Ubuntu 是 whisper-srv；`bash deploy-ubuntu.sh` 部署，uv 管理的 Python 3.12 建 `.venv`，`SIGN_TYPE=javascript` 不装 Playwright 浏览器；消费方 Ubuntu 本机 serve.py 用 `http://127.0.0.1:8991`，mac 的 main.py / serve.py 用 `http://zhang-legion-y9000p-irx9.local:8991`）
 
 本文件为 Claude Code 在本仓库工作时的指引。优先级低于 `~/.claude/CLAUDE.md` 全局规则，高于默认行为。
@@ -11,7 +11,7 @@
 
 **SignSrv 是无状态签名计算服务**，对外暴露 HTTP 端点，给定平台请求参数返回加密签名（B 站 `wts/w_rid`、小红书 `x-s`、抖音 `a_bogus` 等）。
 
-**单一职责**：只做签名计算，不持有业务资源（cookies / 代理 / 数据库连接均不在此项目）。
+**旧签名服务职责不变**：只做签名计算。用户 2026-11-16 授权新增同仓库独立 `browser_worker/`，持有专用浏览器会话并执行网页搜索，不导入旧签名启动配置。进程、端口、profile 和部署开关均隔离，详见 [实施清单](docs/browser-worker.md)。
 
 ## 二、调用关系
 
@@ -42,6 +42,7 @@ curl -X POST http://127.0.0.1:8989/signsrv/v1/bilibili/sign \
 | `README.md` | 上游核心说明（功能/API/部署） |
 | `docs/xhs-sign-fix-analysis.md` | XHS 签名 406 问题排查全过程（技术深度参考） |
 | `.env.example` | 环境变量模板 |
+| `docs/browser-worker.md` | 专用浏览器执行服务、TODO、验证状态、同步与部署 |
 
 ## 五、工作流偏好
 
