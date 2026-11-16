@@ -36,6 +36,7 @@ class Session:
         self.busy = False
         self.active = False
         self.budget_error = None
+        self.protocol_guard_verified = False
 
     def save(self):
         temp = self.file.with_suffix(".tmp")
@@ -50,6 +51,7 @@ class Session:
     def status(self):
         return {"version": VERSION, "platform": "dy", "browser_open": self.context is not None,
                 "browser_mode": "native_cdp", "request_interception": False,
+                "external_protocol_guard": "verified" if self.protocol_guard_verified else "not_verified",
                 "native_running": self.native_process is not None and self.native_process.poll() is None,
                 "manual_search_blocked": False,
                 "paused": self.state["paused"], "reason": self.state["reason"], "busy": self.busy,
@@ -118,6 +120,7 @@ class Session:
             self.save()
 
     async def close_browser(self):
+        self.protocol_guard_verified = False
         self.context = self.page = None
         if self.browser:
             browser, self.browser = self.browser, None
@@ -204,6 +207,8 @@ class Session:
             for old in self.context.pages:
                 if old != self.page:
                     await old.close()
+            await native.verify_protocol_guard(self.page)
+            self.protocol_guard_verified = True
             await self.page.goto("https://www.douyin.com/jingxuan", wait_until="domcontentloaded", timeout=30000)
             self.state.setdefault("diagnostic", {})["inputs"] = await self.page.locator("input").evaluate_all(
                 "els => els.map(e => ({placeholder:e.getAttribute('placeholder'), e2e:e.getAttribute('data-e2e'), type:e.type, react_events:Object.keys(e).filter(k=>k.startsWith('__reactProps$')).flatMap(k=>Object.keys(e[k]).filter(n=>n.startsWith('on')))}))")
