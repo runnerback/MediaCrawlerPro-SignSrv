@@ -274,6 +274,7 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
 class HTTPTests(AsyncHTTPTestCase):
     def get_app(self):
         self.session = AsyncMock()
+        self.session.platform = "dy"
         self.session.status = lambda: {"paused": True}
         return application(self.session, "x" * 32)
 
@@ -283,6 +284,12 @@ class HTTPTests(AsyncHTTPTestCase):
     def test_status_has_no_browser_side_effect(self):
         r = self.fetch("/browser/v1/status", headers={"Authorization": "Bearer " + "x" * 32})
         self.assertEqual(r.code, 200)
+        self.session.open.assert_not_called()
+
+    def test_worker_rejects_another_platform_before_browser_actions(self):
+        r = self.fetch("/browser/v1/session/open", method="POST",
+                       headers={"Authorization": "Bearer " + "x" * 32}, body='{"platform":"xhs"}')
+        self.assertEqual(r.code, 400)
         self.session.open.assert_not_called()
 
     def test_arbitrary_action_and_fields_rejected(self):

@@ -23,11 +23,10 @@ def validate_nas_proxy(value: str) -> str:
 
 
 class SessionRequest(StrictModel):
-    platform: Literal["dy"] = "dy"
+    platform: Literal["dy", "xhs"] = "dy"
 
 
-class ResumeRequest(StrictModel):
-    platform: Literal["dy"] = "dy"
+class ResumeRequest(SessionRequest):
     confirmed: Literal[True]
 
 

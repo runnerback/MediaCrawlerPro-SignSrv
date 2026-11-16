@@ -13,6 +13,16 @@ from .models import WorkerError, validate_nas_proxy
 
 CDP_PORT = 8993
 CDP_URL = f"http://127.0.0.1:{CDP_PORT}"
+PLATFORMS = {
+    "dy": (8993, "https://www.douyin.com/jingxuan"),
+    "xhs": (8995, "https://www.xiaohongshu.com/explore"),
+}
+
+
+def cdp_url(platform="dy"):
+    return f"http://127.0.0.1:{PLATFORMS[platform][0]}"
+
+
 WEB_SCHEMES = ("http", "https", "about", "chrome", "chrome-untrusted",
                "chrome-extension", "chrome-search", "chrome-native", "devtools",
                "data", "blob", "javascript")
@@ -71,27 +81,28 @@ async def verify_protocol_guard(page):
         await cdp.detach()
 
 
-def launch(root: Path, nas_proxy: str, *, inspect=False, start_blank=False):
+def launch(root: Path, nas_proxy: str, *, inspect=False, start_blank=False, platform="dy"):
     proxy = validate_nas_proxy(nas_proxy)
+    port, homepage = PLATFORMS[platform]
     executable = shutil.which("google-chrome")
     if not executable:
         raise RuntimeError("未找到系统 Google Chrome")
     if inspect:
         # 避免误接入其它浏览器；不接受调用方传入任意调试地址。
         with socket.socket() as probe:
-            probe.bind(("127.0.0.1", CDP_PORT))
+            probe.bind(("127.0.0.1", port))
     prepare_profile(root)
     allowed = {"HOME", "USER", "LOGNAME", "PATH", "DISPLAY", "WAYLAND_DISPLAY",
                "XAUTHORITY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "LANG"}
     env = {k: v for k, v in os.environ.items() if k in allowed or k.startswith("LC_")}
     command = [executable, f"--user-data-dir={root / 'profile'}", f"--proxy-server={proxy}"]
     if inspect:
-        command += [f"--remote-debugging-port={CDP_PORT}", "--remote-debugging-address=127.0.0.1"]
-    command += ["--new-window", "about:blank" if start_blank else "https://www.douyin.com/jingxuan"]
+        command += [f"--remote-debugging-port={port}", "--remote-debugging-address=127.0.0.1"]
+    command += ["--new-window", "about:blank" if start_blank else homepage]
     return subprocess.Popen(command, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-async def wait_ready(process, timeout=10):
+async def wait_ready(process, timeout=10, *, platform="dy"):
     """只探测本机调试服务；Chrome 首次启动提示由用户完成，不自动接受。"""
     deadline = asyncio.get_running_loop().time() + timeout
     async with httpx.AsyncClient(timeout=0.5, trust_env=False) as client:
@@ -99,7 +110,7 @@ async def wait_ready(process, timeout=10):
             if process.poll() is not None:
                 raise WorkerError("network", "专用 Chrome 启动进程已退出")
             try:
-                response = await client.get(CDP_URL + "/json/version")
+                response = await client.get(cdp_url(platform) + "/json/version")
                 if response.status_code == 200 and response.json().get("webSocketDebuggerUrl"):
                     return True
             except (httpx.HTTPError, ValueError):

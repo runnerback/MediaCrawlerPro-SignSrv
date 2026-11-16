@@ -38,17 +38,22 @@ class Handler(tornado.web.RequestHandler):
         session = self.settings["session"]
         try:
             body = json.loads(self.request.body)
+            def validate(model):
+                req = model.model_validate(body)
+                if req.platform != session.platform:
+                    raise ValueError("请求平台与独立 worker 不匹配")
+                return req
             if action == "session/open":
-                SessionRequest.model_validate(body)
+                validate(SessionRequest)
                 coro = session.open()
             elif action == "session/resume":
-                ResumeRequest.model_validate(body)
+                validate(ResumeRequest)
                 coro = session.resume()
             elif action == "search":
-                req = SearchRequest.model_validate(body)
+                req = validate(SearchRequest)
                 coro = session.search(req)
             elif action == "session/observe":
-                req = ObserveRequest.model_validate(body)
+                req = validate(ObserveRequest)
                 coro = session.observe(req)
             else:
                 raise tornado.web.HTTPError(404)
@@ -80,10 +85,17 @@ async def main():
     token = os.environ.get("BROWSER_WORKER_TOKEN", "")
     if len(token) < 32:
         raise RuntimeError("BROWSER_WORKER_TOKEN 至少 32 位")
-    session = Session(Path(os.environ.get("BROWSER_WORKER_DATA", "/var/lib/mediacrawler-browser/dy")),
-                      nas_proxy=os.environ.get("BROWSER_NAS_PROXY_URL", ""))
+    platform = os.environ.get("BROWSER_WORKER_PLATFORM", "dy")
+    if platform not in ("dy", "xhs"):
+        raise RuntimeError("BROWSER_WORKER_PLATFORM 只能为 dy 或 xhs")
+    cls = Session
+    if platform == "xhs":
+        from .xhs_runtime import XhsSession
+        cls = XhsSession
+    session = cls(Path(os.environ.get("BROWSER_WORKER_DATA", f"/var/lib/mediacrawler-browser/{platform}")),
+                  nas_proxy=os.environ.get("BROWSER_NAS_PROXY_URL", ""))
     server = tornado.httpserver.HTTPServer(application(session, token), max_body_size=16 * 1024)
-    server.listen(int(os.environ.get("BROWSER_WORKER_PORT", "8992")), address="127.0.0.1")
+    server.listen(int(os.environ.get("BROWSER_WORKER_PORT", "8994" if platform == "xhs" else "8992")), address="127.0.0.1")
     stop = asyncio.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
         asyncio.get_running_loop().add_signal_handler(sig, stop.set)

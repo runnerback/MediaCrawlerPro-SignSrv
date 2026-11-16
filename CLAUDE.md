@@ -1,6 +1,6 @@
 # CLAUDE.md（SignSrv 项目级指引）
 
-- **文档版本**: v1.8；更新时间：2026-11-16（0.4.1 已部署专用 profile 外部协议防护，启动自检通过并已恢复会话；120 秒测试遇验证，生产仍为 240 秒及原预算）
+- **文档版本**: v1.9；更新时间：2026-11-16（小红书独立 Chrome 适配进行中；抖音线上仍为 0.4.1 / 240 秒，外部协议防护与原预算保留）
 - **更新时间**: 2026-09-24（迁 Ubuntu 常驻：systemd 单元 `signsrv`，端口 **8991**——8989 在 Ubuntu 是 whisper-srv；`bash deploy-ubuntu.sh` 部署，uv 管理的 Python 3.12 建 `.venv`，`SIGN_TYPE=javascript` 不装 Playwright 浏览器；消费方 Ubuntu 本机 serve.py 用 `http://127.0.0.1:8991`，mac 的 main.py / serve.py 用 `http://zhang-legion-y9000p-irx9.local:8991`）
 
 本文件为 Claude Code 在本仓库工作时的指引。优先级低于 `~/.claude/CLAUDE.md` 全局规则，高于默认行为。
@@ -43,6 +43,7 @@ curl -X POST http://127.0.0.1:8989/signsrv/v1/bilibili/sign \
 | `docs/xhs-sign-fix-analysis.md` | XHS 签名 406 问题排查全过程（技术深度参考） |
 | `.env.example` | 环境变量模板 |
 | `docs/browser-worker.md` | 专用浏览器执行服务、TODO、验证状态、同步与部署 |
+| `docs/xhs-browser.md` | 小红书独立会话、人工基线、适配及生产启用记录 |
 
 ## 五、工作流偏好
 

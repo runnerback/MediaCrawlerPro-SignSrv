@@ -13,18 +13,20 @@ async def main():
     parser.add_argument("action", choices=["status", "open", "resume", "probe", "observe"])
     parser.add_argument("--query", default="智驾 发布会")
     parser.add_argument("--days", type=int, choices=[0, 1, 7, 180], default=7)
+    parser.add_argument("--platform", choices=["dy", "xhs"], default=os.getenv("BROWSER_WORKER_PLATFORM", "dy"))
     args = parser.parse_args()
     token = os.environ["BROWSER_WORKER_TOKEN"]
-    base = "http://127.0.0.1:8992/browser/v1"
+    port = 8994 if args.platform == "xhs" else 8992
+    base = f"http://127.0.0.1:{port}/browser/v1"
     async with httpx.AsyncClient(timeout=65 if args.action == "observe" else 45, trust_env=False) as c:
         headers = {"Authorization": f"Bearer {token}"}
         if args.action == "status":
             r = await c.get(base + "/status", headers=headers)
         elif args.action == "resume":
             # 只供人工完成登录/验证后运行，不在自动任务中调用。
-            r = await c.post(base + "/session/resume", headers=headers, json={"platform": "dy", "confirmed": True})
+            r = await c.post(base + "/session/resume", headers=headers, json={"platform": args.platform, "confirmed": True})
         else:
-            body = {"platform": "dy"}
+            body = {"platform": args.platform}
             path = "/session/open"
             if args.action in ("probe", "observe"):
                 path = "/search" if args.action == "probe" else "/session/observe"

@@ -1,0 +1,23 @@
+[Unit]
+Description=MediaCrawler rednote dedicated browser worker (loopback 8994)
+After=network-online.target graphical.target
+
+[Service]
+User=zhang
+WorkingDirectory=/data/mediacrawler/MediaCrawlerPro-SignSrv
+EnvironmentFile=/etc/mediacrawler-browser-xhs.env
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+Environment=BROWSER_WORKER_PLATFORM=xhs
+Environment=BROWSER_WORKER_PORT=8994
+Environment=BROWSER_WORKER_DATA=/var/lib/mediacrawler-browser/xhs
+ExecStart=/data/mediacrawler/MediaCrawlerPro-SignSrv/.venv/bin/python -m browser_worker
+StateDirectory=mediacrawler-browser
+StateDirectoryMode=0700
+UMask=0077
+Restart=on-failure
+RestartSec=10
+KillMode=mixed
+TimeoutStopSec=20
+
+[Install]
+WantedBy=graphical.target

@@ -15,6 +15,10 @@ from .models import WorkerError, validate_nas_proxy
 
 
 class Session:
+    platform = "dy"
+    cookie_origin = "https://www.douyin.com"
+    session_cookie_names = ("sessionid", "sessionid_ss")
+
     def __init__(self, root: Path, *, nas_proxy, daily_limit=40, window_limit=12):
         self.nas_proxy = validate_nas_proxy(nas_proxy)
         self.root = root
@@ -49,7 +53,7 @@ class Session:
         self.save()
 
     def status(self):
-        return {"version": VERSION, "platform": "dy", "browser_open": self.context is not None,
+        return {"version": VERSION, "platform": self.platform, "browser_open": self.context is not None,
                 "browser_mode": "native_cdp", "request_interception": False,
                 "external_protocol_guard": "verified" if self.protocol_guard_verified else "not_verified",
                 "native_running": self.native_process is not None and self.native_process.poll() is None,
@@ -64,13 +68,19 @@ class Session:
     def phase(self, name):
         self.state.setdefault("diagnostic", {})["phase"] = name
 
+    def any_params(self, request):
+        return any_search_params(request.url)
+
+    def content_params(self, request):
+        return content_search_params(request.url)
+
     def response_seen(self, response):
         if self.active and response.request.resource_type == "document":
             u = urlsplit(response.url)
             documents = self.state.setdefault("diagnostic", {}).setdefault("documents", [])
             if len(documents) < 20:
                 documents.append({"host": u.hostname, "status": response.status})
-        if self.active and any_search_params(response.url) is not None:
+        if self.active and self.any_params(response.request) is not None:
             d = self.state.setdefault("diagnostic", {})
             d.setdefault("search_responses", []).append({"path": urlsplit(response.url).path, "status": response.status})
 
@@ -100,9 +110,9 @@ class Session:
 
         人工搜索、网页预取、失败请求均计数；预算约束后续自动动作，不能撤回已发出的请求。
         """
-        p = content_search_params(request.url)
+        p = self.content_params(request)
         now = time.time()
-        if p is None and any_search_params(request.url) is not None:
+        if p is None and self.any_params(request) is not None:
             self.state["aux_hits"] = [t for t in self.state.get("aux_hits", []) if t > now - 86400] + [now]
             self.save()
         if p is not None:
@@ -192,13 +202,13 @@ class Session:
             self.state["diagnostic"] = {"phase": "opening"}
             if self.native_process is None or self.native_process.poll() is not None:
                 await self.close_browser()
-                self.native_process = native.launch(self.root, self.nas_proxy, inspect=True, start_blank=True)
-            if not await native.wait_ready(self.native_process):
+                self.native_process = native.launch(self.root, self.nas_proxy, inspect=True, start_blank=True, platform=self.platform)
+            if not await native.wait_ready(self.native_process, platform=self.platform):
                 self.pause("请在专用 Chrome 完成首次启动提示，再重新打开连接")
                 return {**self.status(), "busy": False}
             from playwright.async_api import async_playwright
             self.playwright = await async_playwright().start()
-            self.browser = await self.playwright.chromium.connect_over_cdp(native.CDP_URL, timeout=10000)
+            self.browser = await self.playwright.chromium.connect_over_cdp(native.cdp_url(self.platform), timeout=10000)
             self.context = self.browser.contexts[0]
             self.context.on("request", self.request_seen)
             self.context.on("response", self.response_seen)
@@ -209,7 +219,7 @@ class Session:
                     await old.close()
             await native.verify_protocol_guard(self.page)
             self.protocol_guard_verified = True
-            await self.page.goto("https://www.douyin.com/jingxuan", wait_until="domcontentloaded", timeout=30000)
+            await self.page.goto(native.PLATFORMS[self.platform][1], wait_until="domcontentloaded", timeout=30000)
             self.state.setdefault("diagnostic", {})["inputs"] = await self.page.locator("input").evaluate_all(
                 "els => els.map(e => ({placeholder:e.getAttribute('placeholder'), e2e:e.getAttribute('data-e2e'), type:e.type, react_events:Object.keys(e).filter(k=>k.startsWith('__reactProps$')).flatMap(k=>Object.keys(e[k]).filter(n=>n.startsWith('on')))}))")
             self.phase("ready")
@@ -227,8 +237,8 @@ class Session:
         if not self.context or not self.page or self.page.is_closed():
             raise WorkerError("login", "请先打开专用浏览器")
         # 这里只验证会话存在；cookie 存在不是登录有效的证明，真实搜索仍检查拒绝响应。
-        cookies = await self.context.cookies("https://www.douyin.com")
-        if not any(c["name"] in ("sessionid", "sessionid_ss") and c["value"] for c in cookies):
+        cookies = await self.context.cookies(self.cookie_origin)
+        if not any(c["name"] in self.session_cookie_names and c["value"] for c in cookies):
             raise WorkerError("login", "专用浏览器还没有登录会话")
         self.state.update(paused=False, reason="人工确认已完成；待真实请求验证")
         self.save()
