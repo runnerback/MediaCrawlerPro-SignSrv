@@ -15,6 +15,7 @@ from .models import WorkerError, validate_nas_proxy
 
 
 class Session:
+    action_gap = 25
     platform = "dy"
     cookie_origin = "https://www.douyin.com"
     session_cookie_names = ("sessionid", "sessionid_ss")
@@ -104,7 +105,9 @@ class Session:
                 "diagnostic": self.state.get("diagnostic", {})}
 
     def phase(self, name):
-        self.state.setdefault("diagnostic", {})["phase"] = name
+        diagnostic = self.state.setdefault("diagnostic", {})
+        diagnostic["phase"] = name
+        diagnostic.setdefault("phase_times", {})[name] = time.time()
 
     def any_params(self, request):
         return any_search_params(request.url)
@@ -226,7 +229,10 @@ class Session:
                 pages.append(item)
                 item.update(await page.evaluate("""query => ({
                     ready: document.readyState,
+                    visibility: document.visibilityState,
+                    focused: document.hasFocus(),
                     search_inputs: document.querySelectorAll('input[data-e2e="searchbar-input"]').length,
+                    hydrated_input: [...document.querySelectorAll('input[data-e2e="searchbar-input"]')].some(e=>Object.keys(e).some(k=>k.startsWith('__reactProps$')&&typeof e[k].onChange==='function')),
                     input_matches: [...document.querySelectorAll('input[data-e2e="searchbar-input"]')].some(e=>e.value===query),
                     video_links: document.querySelectorAll('a[href*="/video/"]').length,
                     visible_filter: [...document.querySelectorAll('span,button,div')].some(e=>e.textContent==='筛选'&&e.getBoundingClientRect().width>0)
@@ -310,12 +316,13 @@ class Session:
     async def search_input(self):
         """SSR 输入框出现不等于 React 已绑定事件；过早 fill 会在 hydration 时被清空。"""
         if urlsplit(self.page.url).path.rstrip("/") != "/jingxuan":
+            self.phase("navigate_home")
             await self.page.goto("https://www.douyin.com/jingxuan", wait_until="domcontentloaded", timeout=15000)
         self.phase("wait_search_input")
         await self.page.wait_for_function("""() => {
             const e=document.querySelector('input[data-e2e="searchbar-input"]');
             return e && Object.keys(e).some(k=>k.startsWith('__reactProps$') && typeof e[k].onChange==='function');
-        }""", timeout=10000)
+        }""", timeout=10000, polling=100)
         return self.page.locator('input[data-e2e="searchbar-input"]')
 
     async def observe(self, req):
@@ -347,6 +354,7 @@ class Session:
     async def perform_search(self, req):
         # 通过页面搜索框提交，不直接跳结果 URL（后者可能是服务端首屏渲染）。
         search_input = await self.search_input()
+        self.phase("fill_search_input")
         await search_input.fill(req.query, timeout=5000)
         self.phase("submit_search")
         result = await self.capture(lambda: self.page.get_by_role("button", name="搜索", exact=True).click(delay=100, timeout=5000), req.query, 0)
@@ -384,8 +392,8 @@ class Session:
         self.state["requests"] = [r for r in self.state["requests"] if r[1] > now - 86400]
         if any(r[0] == req.request_id for r in self.state["requests"]):
             raise WorkerError("gap", "这个请求已执行或中断，不重复发送")
-        if now - self.state.get("last_started", 0) < 25:
-            raise WorkerError("gap", "浏览器搜索间隔未到")
+        if now - self.state.get("last_started", 0) < self.action_gap:
+            raise WorkerError("gap", "浏览器动作间隔未到（搜索或详情读取），请等待后再执行")
         self.state["requests"].append([req.request_id, now])
         self.state["last_started"] = now
         self.state["diagnostic"] = {"phase": "navigate", "search_requests": 0}
@@ -419,7 +427,7 @@ class Session:
             except Exception:
                 self.state["diagnostic"]["page_inspection"] = "unavailable"
             error = (WorkerError("risk", "专用浏览器出现验证界面，请人工处理") if verification else
-                     self.budget_error or WorkerError("ui" if phase in ("open_filter", "select_filter", "submit_search") else "network", f"专用浏览器操作失败（{phase}，{type(e).__name__}），请检查页面控件或遮挡"))
+                     self.budget_error or WorkerError("ui" if phase in ("wait_search_input", "fill_search_input", "open_filter", "select_filter", "submit_search") else "network", f"专用浏览器操作失败（{phase}，{type(e).__name__}），请检查页面控件或遮挡"))
             self.pause(error.message, error.kind)
             # 只暂停自动任务，保留页面供人工观察；断连取消自动任务仍关闭专用浏览器。
             raise error from e

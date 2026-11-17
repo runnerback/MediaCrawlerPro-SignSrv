@@ -1,6 +1,7 @@
 """小红书原生 Chrome：网页搜索、筛选、详情与页面登录状态共用独立会话。"""
 import asyncio
 import re
+import time
 from urllib.parse import urlencode, urlsplit
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
@@ -14,6 +15,8 @@ LOGIN_STATE = """() => {
             verification:!!u(s?.login?.inAntiSpamChecking) || !!u(s?.login?.inAntiSpamCheckLogin)};
 }"""
 
+READ_QUEUE_TIMEOUT = 60
+
 
 class XhsSession(Session):
     platform = "xhs"
@@ -22,7 +25,12 @@ class XhsSession(Session):
 
     def __init__(self, *args, **kwargs):
         self.response_tasks = set()
+        self.read_lock = asyncio.Lock()
+        self.read_queued = 0
         super().__init__(*args, **kwargs)
+
+    def status(self):
+        return {**super().status(), "queued_reads": self.read_queued}
 
     def any_params(self, request):
         return xhs.any_params(request)
@@ -165,7 +173,34 @@ class XhsSession(Session):
         return result
 
     async def read(self, req):
-        return await self.run_action(req, lambda: self.perform_read(req), reserve=4)
+        if not req.wait:
+            return await self.run_action(req, lambda: self.perform_read(req), reserve=4)
+        # 只等本地调度条件，不重复请求平台；风控、登录及预算失败仍立即返回。
+        self.read_queued += 1
+        acquired = False
+        try:
+            try:
+                async with asyncio.timeout(READ_QUEUE_TIMEOUT):
+                    self.check_paused(required=4)
+                    await self.read_lock.acquire()
+                    acquired = True
+                    while True:
+                        self.check_paused(required=4)
+                        self.check_budget(required=4)
+                        if not self.browser_alive():
+                            raise WorkerError("session", "小红书专用 Chrome 已关闭或连接断开")
+                        left = self.action_gap - (time.time() - self.state.get("last_started", 0))
+                        if not self.busy and left <= 0:
+                            break
+                        await asyncio.sleep(min(0.25, left) if not self.busy and left > 0 else 0.25)
+            except TimeoutError as e:
+                raise WorkerError("gap", "小红书报告读取排队超过 60 秒，请稍后重试") from e
+            # 等待预算与执行预算分开；进入 run_action 后沿用 38 秒上限及断连取消。
+            return await self.run_action(req, lambda: self.perform_read(req), reserve=4)
+        finally:
+            if acquired:
+                self.read_lock.release()
+            self.read_queued -= 1
 
     async def perform_read(self, req):
         await self.login_state()

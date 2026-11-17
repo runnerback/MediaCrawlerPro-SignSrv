@@ -80,3 +80,17 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(WorkerError) as paused:
             await self.s.health()
         self.assertEqual(paused.exception.message, e.exception.message)
+
+    async def test_input_hydration_timeout_is_ui_before_search(self):
+        self.s.state['paused'] = False
+        self.s.browser_alive = lambda: True
+        self.s.visible_verification = AsyncMock(return_value=False)
+        self.s.page_diagnostic = AsyncMock()
+        async def fail():
+            self.s.phase('wait_search_input')
+            raise TimeoutError()
+        with self.assertRaises(WorkerError) as e:
+            await self.s.run_action(SearchRequest(query='测试', request_id='offline-input-test'), fail, reserve=6)
+        self.assertEqual(e.exception.kind, 'ui')
+        self.assertEqual(self.s.state['diagnostic']['search_requests'], 0)
+        self.assertIn('wait_search_input', self.s.state['diagnostic']['phase_times'])
