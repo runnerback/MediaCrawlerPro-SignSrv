@@ -12,9 +12,10 @@ from urllib.parse import urlsplit
 from . import VERSION, native
 from .douyin import FILTER_LABELS, matches, parse_response, any_search_params, content_search_params
 from .models import WorkerError, validate_nas_proxy
+from .accounting import Accounting
 
 
-class Session:
+class Session(Accounting):
     action_gap = 25
     platform = "dy"
     cookie_origin = "https://www.douyin.com"
@@ -33,6 +34,13 @@ class Session:
             raise
         self.file = root / "state.json"
         self.state = json.loads(self.file.read_text()) if self.file.exists() else {"hits": [], "requests": []}
+        self.state.setdefault("operations", {})
+        # 旧版已能明确归类的搜索控件故障迁到操作层；风险、登录及未知暂停原样保留。
+        if self.state.get("paused") and self.state.get("reason_kind") == "ui":
+            phase = self.state.get("diagnostic", {}).get("phase")
+            if phase in ("wait_search_input", "fill_search_input", "open_filter", "select_filter", "submit_search"):
+                self.state["operations"]["search"] = {"paused": True, "kind": "ui", "error": self.state.get("reason", ""), "at": time.time()}
+                self.state.update(paused=False, reason_kind="", reason="旧搜索控件故障已隔离；仍需确认启动会话")
         if self.state.get("paused"):
             self.state.setdefault("reason_kind", "session")
         else:
@@ -48,6 +56,7 @@ class Session:
         self.active = False
         self.budget_error = None
         self.protocol_guard_verified = False
+        self.active_operation = None
 
     def save(self):
         temp = self.file.with_suffix(".tmp")
@@ -55,7 +64,11 @@ class Session:
         os.chmod(temp, 0o600)
         temp.replace(self.file)
 
-    def pause(self, reason, kind="session"):
+    def pause(self, reason, kind="session", operation=None):
+        if operation and kind not in ("login", "risk", "session", "rate", "quota"):
+            self.state["operations"][operation] = {"paused": True, "kind": kind, "error": reason, "at": time.time()}
+            self.save()
+            return
         self.state.update(paused=True, reason=reason, reason_kind=kind)
         self.save()
 
@@ -64,7 +77,14 @@ class Session:
                     and self.page and not self.page.is_closed()
                     and self.native_process and self.native_process.poll() is None)
 
-    def check_paused(self, required=0):
+    def check_paused(self, required=0, operation=None):
+        if operation:
+            # 会话级原因优先于控件故障。
+            self.check_paused(required)
+            fault = self.state["operations"].get(operation, {})
+            if fault.get("paused"):
+                raise WorkerError(fault["kind"], fault["error"])
+            return
         if not self.state["paused"]:
             return
         kind = self.state.get("reason_kind", "session")
@@ -86,14 +106,50 @@ class Session:
             raise WorkerError("login", "专用浏览器没有登录会话，请在专用窗口登录")
         return {"logged_in": True, "source": "dedicated_browser_session"}
 
-    async def health(self):
-        self.check_paused()
+    async def health(self, operation=None):
+        self.check_paused(operation=operation)
         if self.busy:
             raise WorkerError("gap", "专用浏览器正在执行任务")
-        return await self.login_state()
+        try:
+            login = await self.login_state()
+        except WorkerError as e:
+            if e.kind in ("login", "risk", "session"):
+                self.pause(e.message, e.kind)
+            raise
+        return {**login, **self.status()}
+
+    def operation_status(self, operation):
+        try:
+            self.check_paused(operation=operation)
+            if not self.browser_alive():
+                raise WorkerError("session", "专用 Chrome 已关闭或连接断开")
+            self.check_budget(1)
+        except WorkerError as e:
+            return {"ok": False, "kind": e.kind, "error": e.message,
+                    "scope": "session" if e.kind in ("login", "risk", "session", "rate", "quota") else operation}
+        return {"ok": True, "kind": "", "error": "", "scope": operation}
+
+    async def consume_http(self, req):
+        # 同一事件循环内检查 + 扣账，无 await；拒绝重复票据以免调用方重发平台请求。
+        self.check_paused(operation=req.operation)
+        if not self.browser_alive():
+            raise WorkerError("session", "专用 Chrome 不可用，平台所有自动通道暂停")
+        self.check_budget(1 if req.category in ("content", "health") else 0)
+        now = time.time()
+        ids = self.state["http_requests"] = [r for r in self.state.get("http_requests", []) if r[1] > now - 86400]
+        if any(r[0] == req.request_id for r in ids):
+            raise WorkerError("gap", "请求票据已使用，不重复发送")
+        ids.append([req.request_id, now])
+        self.charge("http", req.operation, req.category)
+        return {"accepted": True}
+
+    async def external_fault(self, req):
+        self.pause({"login": "HTTP 通道登录失效，请检查 CookieBridge，并确认专用会话", "risk": "HTTP 通道要求验证，所有通道暂停；不换通道重试", "session": "HTTP 调用方报告会话不可用"}[req.kind], req.kind)
+        return self.status()
 
     def status(self):
         return {"version": VERSION, "platform": self.platform, "browser_open": self.browser_alive(),
+                "capabilities": {"browser_read": self.platform == "xhs" or os.getenv("BROWSER_DY_DETAIL_CANDIDATE") == "1"},
                 "browser_mode": "native_cdp", "request_interception": False,
                 "external_protocol_guard": "verified" if self.protocol_guard_verified else "not_verified",
                 "native_running": self.native_process is not None and self.native_process.poll() is None,
@@ -104,6 +160,8 @@ class Session:
                 "aux_requests_last_24h": len(self.state.get("aux_hits", [])),
                 "window_limit": self.window_limit, "window_seconds": 600,
                 "requests_window": sum(t > time.time() - 600 for t in self.state["hits"]),
+                "operations": {op: self.operation_status(op) for op in ("search", "read")},
+                "budget": self.costs(),
                 "diagnostic": self.state.get("diagnostic", {})}
 
     def phase(self, name):
@@ -115,7 +173,14 @@ class Session:
         return any_search_params(request.url)
 
     def content_params(self, request):
+        from .douyin_detail import content_params
+        detail = content_params(request.url)
+        if detail is not None:
+            return detail
         return content_search_params(request.url)
+
+    def request_operation(self, request):
+        return "search" if any_search_params(request.url) is not None else "read"
 
     def response_seen(self, response):
         if self.active and response.request.resource_type == "document":
@@ -160,10 +225,9 @@ class Session:
         p = self.content_params(request)
         now = time.time()
         if p is None and self.any_params(request) is not None:
-            self.state["aux_hits"] = [t for t in self.state.get("aux_hits", []) if t > now - 86400] + [now]
-            self.save()
+            self.charge("browser", self.request_operation(request), "auxiliary")
         if p is not None:
-            self.state["hits"] = [t for t in self.state["hits"] if t > now - 86400] + [now]
+            self.charge("browser", self.request_operation(request))
             if self.active:
                 d = self.state.setdefault("diagnostic", {})
                 d["search_requests"] = d.get("search_requests", 0) + 1
@@ -283,11 +347,15 @@ class Session:
         finally:
             self.busy = False
 
-    async def resume(self):
+    async def resume(self, operation=None):
         if self.busy:
             raise WorkerError("gap", "浏览器有在途任务")
         await self.login_state()
-        self.state.update(paused=False, reason_kind="", reason="会话已确认；待真实请求验证")
+        if operation:
+            self.check_paused()
+            self.state["operations"].pop(operation, None)
+        else:
+            self.state.update(paused=False, reason_kind="", reason="会话已确认；操作暂停需分别确认恢复")
         self.save()
         return self.status()
 
@@ -295,6 +363,7 @@ class Session:
         # 页面可能打开结果页新标签，捕获整个专用 context 的响应。
         async with self.context.expect_event("response", predicate=lambda r: matches(r.url, query, days), timeout=timeout_ms) as pending:
             await action()
+            self.phase("wait_search_response")
         response = await pending.value
         self.page = response.frame.page
         if response.status in (401, 403, 412, 429):
@@ -380,10 +449,10 @@ class Session:
         result["data"] = result["data"][:req.limit]
         return result
 
-    async def run_action(self, req, action, *, reserve):
+    async def run_action(self, req, action, *, reserve, operation="search"):
         if self.busy:
             raise WorkerError("gap", "浏览器正在执行任务")
-        self.check_paused(required=reserve)
+        self.check_paused(required=reserve, operation=operation)
         if not self.browser_alive():
             self.pause("专用 Chrome 已关闭或连接断开，请重新打开专用会话", "session")
             raise WorkerError("session", self.state["reason"])
@@ -401,6 +470,7 @@ class Session:
         self.state["diagnostic"] = {"phase": "navigate", "search_requests": 0}
         self.save()
         self.busy, self.active, self.budget_error = True, True, None
+        self.active_operation = operation
         try:
             async with asyncio.timeout(38):
                 result = await action()
@@ -410,8 +480,8 @@ class Session:
                 self.save()
                 return result
         except WorkerError as e:
-            if e.kind in ("risk", "login", "parse"):
-                self.pause(e.message, e.kind)
+            if e.kind in ("risk", "login", "parse", "session", "ui", "network"):
+                self.pause(e.message, e.kind, operation=operation)
             raise
         except asyncio.CancelledError:
             self.pause("调用方取消或断开，任务已停止")
@@ -430,11 +500,20 @@ class Session:
                 self.state["diagnostic"]["page_inspection"] = "unavailable"
             error = (WorkerError("risk", "专用浏览器出现验证界面，请人工处理") if verification else
                      self.budget_error or WorkerError("ui" if phase in ("wait_search_input", "fill_search_input", "open_filter", "select_filter", "submit_search") else "network", f"专用浏览器操作失败（{phase}，{type(e).__name__}），请检查页面控件或遮挡"))
-            self.pause(error.message, error.kind)
+            if not self.browser_alive():
+                error = WorkerError("session", "专用 Chrome 已关闭或连接断开，请重新打开专用会话")
+            self.pause(error.message, error.kind, operation=operation)
             # 只暂停自动任务，保留页面供人工观察；断连取消自动任务仍关闭专用浏览器。
             raise error from e
         finally:
             self.active, self.busy = False, False
+            self.active_operation = None
+
+    async def read(self, req):
+        from .douyin_detail import perform_read
+        if os.getenv("BROWSER_DY_DETAIL_CANDIDATE") != "1":
+            raise WorkerError("unsupported", "抖音浏览器详情候选未启用")
+        return await self.run_action(req, lambda: perform_read(self, req), reserve=4, operation="read")
 
     async def close(self):
         await self.close_browser()

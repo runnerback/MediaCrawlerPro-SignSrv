@@ -1,6 +1,6 @@
 # CLAUDE.md（SignSrv 项目级指引）
 
-- **文档版本**: v1.15；更新时间：2026-11-17（worker 保持 0.6.2；补记小红书下午筛选暂停、内存核查与两篇安全报告补跑）
+- **文档版本**: v1.16；更新时间：2026-11-17（0.7.0 操作隔离与跨通道台账代码完成，未部署；生产保持 0.6.2）
 - **更新时间**: 2026-09-24（迁 Ubuntu 常驻：systemd 单元 `signsrv`，端口 **8991**——8989 在 Ubuntu 是 whisper-srv；`bash deploy-ubuntu.sh` 部署，uv 管理的 Python 3.12 建 `.venv`，`SIGN_TYPE=javascript` 不装 Playwright 浏览器；消费方 Ubuntu 本机 serve.py 用 `http://127.0.0.1:8991`，mac 的 main.py / serve.py 用 `http://zhang-legion-y9000p-irx9.local:8991`）
 
 本文件为 Claude Code 在本仓库工作时的指引。优先级低于 `~/.claude/CLAUDE.md` 全局规则，高于默认行为。
@@ -44,6 +44,7 @@ curl -X POST http://127.0.0.1:8989/signsrv/v1/bilibili/sign \
 | `.env.example` | 环境变量模板 |
 | `docs/browser-worker.md` | 专用浏览器执行服务、TODO、验证状态、同步与部署 |
 | `docs/xhs-browser.md` | 小红书独立会话、人工基线、适配及生产启用记录 |
+| `docs/browser-operation-framework.md` | 0.7.0 操作故障隔离、健康与预算口径、默认关闭的抖音详情候选；未部署 |
 
 ## 五、工作流偏好
 

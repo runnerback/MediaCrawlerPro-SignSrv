@@ -38,6 +38,9 @@ class XhsSession(Session):
     def content_params(self, request):
         return xhs.content_params(request)
 
+    def request_operation(self, request):
+        return "search" if xhs.is_search(request) or "/search/" in urlsplit(request.url).path else "read"
+
     def response_seen(self, response):
         super().response_seen(response)
         if self.content_params(response.request) is not None:
@@ -57,8 +60,9 @@ class XhsSession(Session):
             xhs.payload_of(raw)
         except WorkerError as error:
             if error.kind in ("login", "risk", "parse"):
-                self.budget_error = error
-                self.pause(error.message, error.kind)
+                if error.kind in ("login", "risk") or self.active_operation == self.request_operation(response.request):
+                    self.budget_error = error
+                self.pause(error.message, error.kind, operation=None if error.kind in ("login", "risk") else self.request_operation(response.request))
         except (Exception, asyncio.CancelledError):
             return  # 不记录可能带 token 的异常原文。
 
@@ -125,6 +129,7 @@ class XhsSession(Session):
     async def capture(self, action, query, days, timeout_ms=30000):
         async with self.context.expect_event("response", predicate=lambda r: xhs.matches(r.request, query, days), timeout=timeout_ms) as pending:
             await action()
+            self.phase("wait_search_response")
         response = await pending.value
         self.page = response.frame.page
         self.check_http(response)
@@ -174,18 +179,18 @@ class XhsSession(Session):
 
     async def read(self, req):
         if not req.wait:
-            return await self.run_action(req, lambda: self.perform_read(req), reserve=4)
+            return await self.run_action(req, lambda: self.perform_read(req), reserve=4, operation="read")
         # 只等本地调度条件，不重复请求平台；风控、登录及预算失败仍立即返回。
         self.read_queued += 1
         acquired = False
         try:
             try:
                 async with asyncio.timeout(READ_QUEUE_TIMEOUT):
-                    self.check_paused(required=4)
+                    self.check_paused(required=4, operation="read")
                     await self.read_lock.acquire()
                     acquired = True
                     while True:
-                        self.check_paused(required=4)
+                        self.check_paused(required=4, operation="read")
                         self.check_budget(required=4)
                         if not self.browser_alive():
                             raise WorkerError("session", "小红书专用 Chrome 已关闭或连接断开")
@@ -196,7 +201,7 @@ class XhsSession(Session):
             except TimeoutError as e:
                 raise WorkerError("gap", "小红书报告读取排队超过 60 秒，请稍后重试") from e
             # 等待预算与执行预算分开；进入 run_action 后沿用 38 秒上限及断连取消。
-            return await self.run_action(req, lambda: self.perform_read(req), reserve=4)
+            return await self.run_action(req, lambda: self.perform_read(req), reserve=4, operation="read")
         finally:
             if acquired:
                 self.read_lock.release()

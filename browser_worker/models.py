@@ -28,6 +28,29 @@ class SessionRequest(StrictModel):
 
 class ResumeRequest(SessionRequest):
     confirmed: Literal[True]
+    operation: Literal["search", "read"] | None = None
+
+
+class HealthRequest(SessionRequest):
+    operation: Literal["search", "read"] | None = None
+
+
+class CostRequest(SessionRequest):
+    request_id: str = Field(min_length=8, max_length=80, pattern=r"^[a-zA-Z0-9_-]+$")
+    operation: Literal["search", "read"]
+    category: Literal["content", "health", "bootstrap", "redirect"] = "content"
+
+
+class FaultRequest(SessionRequest):
+    operation: Literal["search", "read"]
+    kind: Literal["login", "risk", "session"]
+    # 不接受调用方异常原文，避免 Cookie / 签名 URL 落盘。
+
+
+class DyReadRequest(SessionRequest):
+    platform: Literal["dy"] = "dy"
+    request_id: str = Field(min_length=8, max_length=80, pattern=r"^[a-zA-Z0-9_-]+$")
+    aweme_id: str = Field(pattern=r"^[0-9]{10,24}$")
 
 
 class SearchRequest(SessionRequest):

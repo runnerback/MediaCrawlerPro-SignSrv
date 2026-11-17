@@ -107,8 +107,10 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(e.exception.kind, 'ui')
         self.assertIn('open_filter', e.exception.message)
         with self.assertRaises(WorkerError) as paused:
-            await self.s.health()
+            await self.s.health(operation="search")
         self.assertEqual(paused.exception.message, e.exception.message)
+        self.assertFalse(self.s.state['paused'])
+        self.assertTrue(self.s.operation_status('read')['ok'])
 
     async def test_input_hydration_timeout_is_ui_before_search(self):
         self.s.state['paused'] = False

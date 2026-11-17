@@ -15,7 +15,7 @@ if [[ "${1:-}" == "docs" ]]; then
   DOC_ARGS=(-azc)
   [[ "${DRY_RUN:-0}" == "1" ]] && DOC_ARGS+=(--dry-run --itemize-changes)
   rsync "${DOC_ARGS[@]}" "${ROOT}/CLAUDE.md" "${ROOT}/deploy-ubuntu.sh" "${UB}:${DIR}/"
-  rsync "${DOC_ARGS[@]}" "${ROOT}/docs/browser-worker.md" "${ROOT}/docs/xhs-browser.md" "${UB}:${DIR}/docs/"
+  rsync "${DOC_ARGS[@]}" "${ROOT}/docs/browser-worker.md" "${ROOT}/docs/xhs-browser.md" "${ROOT}/docs/browser-operation-framework.md" "${UB}:${DIR}/docs/"
   exit 0
 fi
 
@@ -27,7 +27,7 @@ if [[ "${1:-}" == "browser-worker" || "${1:-}" == "browser-xhs" || "${1:-}" == "
     rsync -azcn --delete --itemize-changes --exclude=__pycache__ "${ROOT}/browser_worker/" "${UB}:${DIR}/browser_worker/"
     rsync -azcn --itemize-changes "${ROOT}/deploy/ubuntu/${UNIT}.service" "${UB}:${DIR}/deploy/ubuntu/"
     rsync -azcn --itemize-changes "${ROOT}/CLAUDE.md" "${ROOT}/deploy-ubuntu.sh" "${UB}:${DIR}/"
-    rsync -azcn --itemize-changes "${ROOT}/docs/browser-worker.md" "${ROOT}/docs/xhs-browser.md" "${UB}:${DIR}/docs/"
+    rsync -azcn --itemize-changes "${ROOT}/docs/browser-worker.md" "${ROOT}/docs/xhs-browser.md" "${ROOT}/docs/browser-operation-framework.md" "${UB}:${DIR}/docs/"
     exit 0
   fi
   # 两种模式共用原专用 profile；不抢占对方窗口或日常 Chrome。
@@ -38,7 +38,7 @@ if [[ "${1:-}" == "browser-worker" || "${1:-}" == "browser-xhs" || "${1:-}" == "
   rsync -az --delete --exclude=__pycache__ "${ROOT}/browser_worker/" "${UB}:${DIR}/browser_worker/"
   rsync -az "${ROOT}/deploy/ubuntu/${UNIT}.service" "${UB}:${DIR}/deploy/ubuntu/"
   rsync -az "${ROOT}/CLAUDE.md" "${ROOT}/deploy-ubuntu.sh" "${UB}:${DIR}/"
-  rsync -az "${ROOT}/docs/browser-worker.md" "${ROOT}/docs/xhs-browser.md" "${UB}:${DIR}/docs/"
+  rsync -az "${ROOT}/docs/browser-worker.md" "${ROOT}/docs/xhs-browser.md" "${ROOT}/docs/browser-operation-framework.md" "${UB}:${DIR}/docs/"
   if [[ "$1" == "browser-manual" || "$1" == "browser-observe" ]]; then
     INSPECT=false
     [[ "$1" == "browser-observe" ]] && INSPECT=true
