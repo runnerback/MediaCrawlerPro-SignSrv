@@ -106,6 +106,10 @@ class XhsSession(Session):
             raise WorkerError("login", "小红书专用浏览器没有登录会话")
         return {"logged_in": True, "source": "rendered_page"}
 
+    async def wait_login_ready(self):
+        await self.page.wait_for_function("() => {const v=window.__INITIAL_STATE__?.user?.loggedIn;return typeof(v?.__v_isRef?v.value:v)==='boolean'}", timeout=8000)
+        return await self.login_state()
+
     async def visible_verification(self):
         if not self.context:
             return False
@@ -192,8 +196,6 @@ class XhsSession(Session):
                     while True:
                         self.check_paused(required=4, operation="read")
                         self.check_budget(required=4)
-                        if not self.browser_alive():
-                            raise WorkerError("session", "小红书专用 Chrome 已关闭或连接断开")
                         left = self.action_gap - (time.time() - self.state.get("last_started", 0))
                         if not self.busy and left <= 0:
                             break

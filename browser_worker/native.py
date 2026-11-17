@@ -5,6 +5,7 @@ import os
 import shutil
 import socket
 import subprocess
+import sys
 from pathlib import Path
 
 import httpx
@@ -53,10 +54,11 @@ def prepare_profile(root: Path):
         prefs = json.loads(path.read_text()) if path.exists() else {}
     except (ValueError, UnicodeError) as error:
         raise WorkerError("parse", "专用浏览器配置无法解析，未覆盖原文件") from error
-    if not isinstance(prefs, dict) or not isinstance(prefs.get("policy", {}), dict):
+    if not isinstance(prefs, dict) or not isinstance(prefs.get("policy", {}), dict) or not isinstance(prefs.get("translate", {}), dict):
         raise WorkerError("parse", "专用浏览器配置结构异常")
     policy = prefs.setdefault("policy", {})
-    if all(policy.get(k) == v for k, v in PROTOCOL_GUARD.items()):
+    translate = prefs.setdefault("translate", {})
+    if all(policy.get(k) == v for k, v in PROTOCOL_GUARD.items()) and translate.get("enabled") is False:
         return
     backup = root / "protocol-guard-backup.json"
     if not backup.exists():
@@ -65,6 +67,12 @@ def prepare_profile(root: Path):
             json.dump({k: {"present": k in policy, "value": policy.get(k)}
                        for k in PROTOCOL_GUARD}, file, ensure_ascii=False)
     policy.update(PROTOCOL_GUARD)
+    translate_backup = root / "translate-backup.json"
+    if not translate_backup.exists():
+        with translate_backup.open("x", encoding="utf-8") as file:
+            os.fchmod(file.fileno(), 0o600)
+            json.dump({"present": "enabled" in translate, "value": translate.get("enabled")}, file)
+    translate["enabled"] = False
     temp = path.with_suffix(".guard-tmp")
     temp.write_text(json.dumps(prefs, ensure_ascii=False), encoding="utf-8")
     temp.chmod(0o600)
@@ -82,6 +90,35 @@ async def verify_protocol_guard(page):
         await cdp.detach()
 
 
+def desktop_environment():
+    """重启 / 重新登录后读取同一用户当前桌面地址，不复用过期的 Xauthority 路径。"""
+    allowed = {"HOME", "USER", "LOGNAME", "PATH", "DISPLAY", "WAYLAND_DISPLAY",
+               "XAUTHORITY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "LANG"}
+    env = {k: v for k, v in os.environ.items() if k in allowed or k.startswith("LC_")}
+    if sys.platform != "linux":
+        return env
+    runtime = Path(f"/run/user/{os.getuid()}")
+    if not (runtime / "bus").exists():
+        raise WorkerError("session", "Ubuntu 桌面用户尚未登录，专用 Chrome 无法启动")
+    # 仅查询桌面环境时指定 bus；Chrome 保留原密钥环环境，避免改变 Cookie 加密来源。
+    query_env = {**env, "XDG_RUNTIME_DIR": str(runtime), "DBUS_SESSION_BUS_ADDRESS": f"unix:path={runtime}/bus"}
+    try:
+        result = subprocess.run(["systemctl", "--user", "show-environment"], env=query_env,
+                                capture_output=True, text=True, timeout=3, check=True)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise WorkerError("session", "无法读取 Ubuntu 当前桌面会话，请检查桌面登录状态") from error
+    current = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
+    # 不把原先 X11 启动的 Chrome 切换为 Wayland，只更新原有显示协议的地址。
+    for key in ("DISPLAY", "XAUTHORITY", *(("WAYLAND_DISPLAY",) if "WAYLAND_DISPLAY" in env else ())):
+        env.pop(key, None)
+        if current.get(key):
+            env[key] = current[key]
+    if not env.get("DISPLAY") or not env.get("XAUTHORITY") or not Path(env["XAUTHORITY"]).is_file():
+        raise WorkerError("session", "Ubuntu 图形桌面尚未就绪，等待桌面登录后再执行任务")
+    env["XDG_RUNTIME_DIR"] = str(runtime)
+    return env
+
+
 def launch(root: Path, nas_proxy: str, *, inspect=False, start_blank=False, platform="dy"):
     proxy = validate_nas_proxy(nas_proxy)
     port, homepage = PLATFORMS[platform]
@@ -93,10 +130,8 @@ def launch(root: Path, nas_proxy: str, *, inspect=False, start_blank=False, plat
         with socket.socket() as probe:
             probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             probe.bind(("127.0.0.1", port))
+    env = desktop_environment()
     prepare_profile(root)
-    allowed = {"HOME", "USER", "LOGNAME", "PATH", "DISPLAY", "WAYLAND_DISPLAY",
-               "XAUTHORITY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "LANG"}
-    env = {k: v for k, v in os.environ.items() if k in allowed or k.startswith("LC_")}
     command = [executable, f"--user-data-dir={root / 'profile'}", f"--proxy-server={proxy}"]
     if inspect:
         command += [f"--remote-debugging-port={port}", "--remote-debugging-address=127.0.0.1"]

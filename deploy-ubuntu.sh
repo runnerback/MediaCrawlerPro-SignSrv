@@ -65,7 +65,8 @@ test -f "/etc/${UNIT}.env" || { echo "缺 /etc/${UNIT}.env：先配置 token 和
 .venv/bin/python -c 'import playwright, tornado, pydantic'
 sudo -n cp "deploy/ubuntu/${UNIT}.service" "/etc/systemd/system/${UNIT}.service"
 sudo -n systemctl daemon-reload
-# 暂不 enable：阶段验证不自动开机运行，不切换 Python 生产入口。
+# 开机只启动轻量 worker；Chrome 由检索 / 浏览器详情任务按需启动。
+sudo -n systemctl enable "$UNIT"
 sudo -n systemctl restart "$UNIT"
 systemctl is-active "$UNIT"
 BROWSER

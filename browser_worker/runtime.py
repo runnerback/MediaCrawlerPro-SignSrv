@@ -13,9 +13,10 @@ from . import VERSION, native
 from .douyin import FILTER_LABELS, matches, parse_response, any_search_params, content_search_params
 from .models import WorkerError, validate_nas_proxy
 from .accounting import Accounting
+from .lifecycle import BrowserLifecycle, LEGACY_IDLE_REASONS
 
 
-class Session(Accounting):
+class Session(BrowserLifecycle, Accounting):
     action_gap = 25
     platform = "dy"
     cookie_origin = "https://www.douyin.com"
@@ -40,11 +41,11 @@ class Session(Accounting):
             phase = self.state.get("diagnostic", {}).get("phase")
             if phase in ("wait_search_input", "fill_search_input", "open_filter", "select_filter", "submit_search"):
                 self.state["operations"]["search"] = {"paused": True, "kind": "ui", "error": self.state.get("reason", ""), "at": time.time()}
-                self.state.update(paused=False, reason_kind="", reason="旧搜索控件故障已隔离；仍需确认启动会话")
+                self.state.update(paused=False, reason_kind="", reason="旧搜索控件故障已隔离")
         if self.state.get("paused"):
             self.state.setdefault("reason_kind", "session")
-        else:
-            self.state.update(paused=True, reason_kind="session", reason="进程启动，等待专用浏览器会话确认")
+        if not self.state.get("paused") or (self.state.get("reason_kind") == "session" and self.state.get("reason") in LEGACY_IDLE_REASONS):
+            self.state.update(paused=False, reason_kind="", reason="浏览器按需启动，等待任务")
         self.save()
         # 当前 9 个抖音 / 11 个小红书关键词，兼顾完整监控、手动复测及报告读取。
         # 这里只限制请求容量；搜索节奏、动作间隔和平台验证暂停分别保持。
@@ -57,6 +58,7 @@ class Session(Accounting):
         self.budget_error = None
         self.protocol_guard_verified = False
         self.active_operation = None
+        self.starting = False
 
     def save(self):
         temp = self.file.with_suffix(".tmp")
@@ -113,6 +115,9 @@ class Session(Accounting):
         self.check_paused(operation=operation)
         if self.busy:
             raise WorkerError("gap", "专用浏览器正在执行任务")
+        if not self.browser_alive() or self.state.get("start_failure"):
+            self.check_start_backoff()
+            return {"logged_in": None, "source": "not_checked_browser_idle", **self.status()}
         try:
             login = await self.login_state()
         except WorkerError as e:
@@ -124,19 +129,20 @@ class Session(Accounting):
     def operation_status(self, operation):
         try:
             self.check_paused(operation=operation)
-            if not self.browser_alive():
-                raise WorkerError("session", "专用 Chrome 已关闭或连接断开")
+            if not self.browser_alive() or self.state.get("start_failure"):
+                self.check_start_backoff()
             self.check_budget(1)
         except WorkerError as e:
             return {"ok": False, "kind": e.kind, "error": e.message,
                     "scope": "session" if e.kind in ("login", "risk", "session", "rate", "quota") else operation}
-        return {"ok": True, "kind": "", "error": "", "scope": operation}
+        return {"ok": True, "kind": "", "error": "", "scope": operation,
+                "state": self.lifecycle_status()["state"]}
 
     async def consume_http(self, req):
         # 同一事件循环内检查 + 扣账，无 await；拒绝重复票据以免调用方重发平台请求。
         self.check_paused(operation=req.operation)
-        if not self.browser_alive():
-            raise WorkerError("session", "专用 Chrome 不可用，平台所有自动通道暂停")
+        # HTTP 详情使用自己的 CookieBridge 登录态；正常关窗不启动 Chrome。
+        # 登录 / 风控 / 未确认会话暂停仍由上面的 check_paused 统一保护。
         self.check_budget(1 if req.category in ("content", "health") else 0)
         now = time.time()
         ids = self.state["http_requests"] = [r for r in self.state.get("http_requests", []) if r[1] > now - 86400]
@@ -154,6 +160,7 @@ class Session(Accounting):
         return {"version": VERSION, "platform": self.platform, "browser_open": self.browser_alive(),
                 "capabilities": {"browser_read": self.platform == "xhs" or os.getenv("BROWSER_DY_DETAIL_CANDIDATE") == "1"},
                 "browser_mode": "native_cdp", "request_interception": False,
+                "lifecycle": self.lifecycle_status(),
                 "external_protocol_guard": "verified" if self.protocol_guard_verified else "not_verified",
                 "native_running": self.native_process is not None and self.native_process.poll() is None,
                 "manual_search_blocked": False,
@@ -309,48 +316,6 @@ class Session(Accounting):
                 })""", query))
         self.state["diagnostic"]["pages"] = pages
 
-    async def open(self):
-        if self.busy:
-            raise WorkerError("gap", "浏览器有在途任务")
-        self.busy = True
-        try:
-            self.pause("等待专用浏览器会话确认")
-            if self.browser_alive():
-                return {**self.status(), "busy": False}
-            self.state["diagnostic"] = {"phase": "opening"}
-            if self.native_process is None or self.native_process.poll() is not None:
-                await self.close_browser()
-                self.native_process = native.launch(self.root, self.nas_proxy, inspect=True, start_blank=True, platform=self.platform)
-            if not await native.wait_ready(self.native_process, platform=self.platform):
-                self.pause("请在专用 Chrome 完成首次启动提示，再重新打开连接")
-                return {**self.status(), "busy": False}
-            from playwright.async_api import async_playwright
-            self.playwright = await async_playwright().start()
-            self.browser = await self.playwright.chromium.connect_over_cdp(native.cdp_url(self.platform), timeout=10000)
-            self.context = self.browser.contexts[0]
-            self.context.on("request", self.request_seen)
-            self.context.on("response", self.response_seen)
-            self.context.on("requestfailed", self.request_failed)
-            self.page = await self.context.new_page()
-            for old in self.context.pages:
-                if old != self.page:
-                    await old.close()
-            await native.verify_protocol_guard(self.page)
-            self.protocol_guard_verified = True
-            await self.page.goto(native.PLATFORMS[self.platform][1], wait_until="domcontentloaded", timeout=30000)
-            self.state.setdefault("diagnostic", {})["inputs"] = await self.page.locator("input").evaluate_all(
-                "els => els.map(e => ({placeholder:e.getAttribute('placeholder'), e2e:e.getAttribute('data-e2e'), type:e.type, react_events:Object.keys(e).filter(k=>k.startsWith('__reactProps$')).flatMap(k=>Object.keys(e[k]).filter(n=>n.startsWith('on')))}))")
-            self.phase("ready")
-            self.save()
-            return {**self.status(), "busy": False}
-        except BaseException as error:
-            self.state["diagnostic"]["exception"] = type(error).__name__
-            self.save()
-            await self.close_browser()
-            raise
-        finally:
-            self.busy = False
-
     async def resume(self, operation=None):
         if self.busy:
             raise WorkerError("gap", "浏览器有在途任务")
@@ -457,9 +422,6 @@ class Session(Accounting):
         if self.busy:
             raise WorkerError("gap", "浏览器正在执行任务")
         self.check_paused(required=reserve, operation=operation)
-        if not self.browser_alive():
-            self.pause("专用 Chrome 已关闭或连接断开，请重新打开专用会话", "session")
-            raise WorkerError("session", self.state["reason"])
         # 原生页面实测每屏会预取一页：首屏预留 2 次；筛选小红书预留 4 次，抖音加额外余量预留 6 次。
         # 这是动作前的保守检查；实际请求仍由 request_seen 被动逐条记账。
         self.check_budget(required=reserve)
@@ -476,6 +438,9 @@ class Session(Accounting):
         self.busy, self.active, self.budget_error = True, True, None
         self.active_operation = operation
         try:
+            await self.ensure_browser()
+            self.check_paused(required=reserve, operation=operation)
+            self.check_budget(required=reserve)
             async with asyncio.timeout(38):
                 result = await action()
                 if self.budget_error:
@@ -484,8 +449,10 @@ class Session(Accounting):
                 self.save()
                 return result
         except WorkerError as e:
-            if e.kind in ("risk", "denied", "login", "parse", "session", "ui", "network"):
+            if e.kind in ("risk", "denied", "login", "parse", "ui", "network"):
                 self.pause(e.message, e.kind, operation=operation)
+            elif e.kind == "session" and self.browser_alive() and not self.state.get("start_failure"):
+                self.pause(e.message, e.kind)
             raise
         except asyncio.CancelledError:
             self.pause("调用方取消或断开，任务已停止")
@@ -504,9 +471,11 @@ class Session(Accounting):
                 self.state["diagnostic"]["page_inspection"] = "unavailable"
             error = (WorkerError("risk", "专用浏览器出现验证界面，请人工处理") if verification else
                      self.budget_error or WorkerError("ui" if phase in ("wait_search_input", "fill_search_input", "open_filter", "select_filter", "submit_search") else "network", f"专用浏览器操作失败（{phase}，{type(e).__name__}），请检查页面控件或遮挡"))
-            if not self.browser_alive():
-                error = WorkerError("session", "专用 Chrome 已关闭或连接断开，请重新打开专用会话")
-            self.pause(error.message, error.kind, operation=operation)
+            if not self.browser_alive() and error.kind not in ("risk", "denied", "login"):
+                # 本次请求可能已发送，明确失败且不重放；下一条新任务才重建。
+                error = WorkerError("session", "任务途中专用 Chrome 已关闭或断开，本次中止；下次任务按需打开")
+            else:
+                self.pause(error.message, error.kind, operation=operation)
             # 只暂停自动任务，保留页面供人工观察；断连取消自动任务仍关闭专用浏览器。
             raise error from e
         finally:

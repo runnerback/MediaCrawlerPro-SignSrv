@@ -139,6 +139,14 @@ class QuoraSession(Session):
         await self.login_state()
         return await self.page.content()
 
+    async def load_homepage(self):
+        # 首页 403 也保留拒绝 / 登录墙分类，冷启动不绕过原有保护。
+        await self.navigate("https://www.quora.com/")
+
+    async def wait_login_ready(self):
+        await self.page.wait_for_function("() => typeof window.ansFrontendGlobals?.settings?.isLoggedIn === 'boolean'", timeout=8000)
+        return await self.login_state()
+
     async def perform_search(self, req):
         await self.login_state()
         # URL 来自实际点击搜索／Past week；由普通浏览器导航，服务端正常返回 SSR。
@@ -177,8 +185,6 @@ class QuoraSession(Session):
                     while True:
                         self.check_paused(required=8, operation="read")
                         self.check_budget(8)
-                        if not self.browser_alive():
-                            raise WorkerError("session", "Quora 专用 Chrome 已关闭")
                         left = self.action_gap - (time.time() - self.state.get("last_started", 0))
                         if not self.busy and left <= 0:
                             break
