@@ -106,10 +106,10 @@ def qtext(value):
             for span in spans:
                 if not isinstance(span.get("text", ""), str):
                     raise ValueError()
-                text.append(span.get("text", ""))
                 m = span.get("modifiers") or {}
                 if m.get("is_deleted"):
                     continue
+                text.append(span.get("text", ""))
                 image = m.get("master_url") or m.get("image")
                 if image:
                     u = urlsplit(image)

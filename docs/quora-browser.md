@@ -1,7 +1,7 @@
 # Quora 浏览器与资讯流水线
 
 - 文档版本：v1.0；更新时间：2026-11-17。
-- 实现：worker 0.8.0，协议仍为 `/browser/v1`；Python 指引 v2.36，ECS v3.773。
+- 实现：worker 0.8.0，协议仍为 `/browser/v1`；Python 指引 v2.36，ECS v3.774。
 - 发布状态：代码与隔离验证完成，**尚未生产部署**。生产抖音／小红书保持 0.7.0。开发清单见 [工作区接入清单](../../docs/quora-integration.md)。
 
 ## 已选方案与范围
@@ -38,6 +38,10 @@ ECS `platforms.js` 注册，关键词最多 5 个、默认推送上限 1 条、�
 - Python 新适配 → 回环 worker → Chrome：`self driving car experience` 返回 **10 条近一周内容，3.44 秒**；`Tesla FSD` 返回 **10 条近一周内容，1.07 秒**。长查询 `Tesla FSD owner experience` 当次为空，不能推断平台没有相关内容。
 - Python 详情经 worker、原图下载与 source 文件落盘通过，**1/1 配图**成功；含动作间隔等待约 22.4 秒，内容库规范标识为 `quora-article-…`。临时输出不写生产 PG／vault。
 - 离线覆盖 URL 边界、日期未知、稳定身份、回答与文章解析、访问受限、详情不混用搜索预览、故障隔离、预算、30 秒调度、断线不重发、任务制备失败终止、报告排版、Obsidian 及三渠道产物。模型调用使用桩；没有向群发测试卡，也未宣称完成生产模型报告验收。
+
+最终回归：worker 92 项；Python 适配、操作健康、浏览器与分发模型 45 项，既有社媒回归 55 项，Python 部署 3 项；ECS／Bridge／监控／告警 110 项，部署与同步排除项 5 项，合计 310 项通过。前端 `tsc -b`、部署脚本语法和改动空白检查通过。缺 worker 凭证和本机断连均保持专用浏览器来源及真实故障类别，不提示同步 CookieBridge。
+
+收尾已停止隔离 worker 及其 Quora Chrome，8996/8997 已关闭；profile 和 state 保留。停止前 search/read 健康、无暂停、无在途任务；保留 16 次预算内请求及 16 次辅助请求。DY/XHS 生产 worker、资源服务和旧签名服务仍 active，启动时间分别维持 15:58:43、15:58:36、15:59:42（2026-11-17 +08）及 2026-11-05 18:31:32，本次未重启。
 
 证据与专用登录资料在 Ubuntu 私有目录 `/home/zhang/.local/state/mediacrawler-quora-poc-20261117/`，不随代码同步；Git 中 fixture 根据真实结构脱敏，正文、作者和标识为合成数据。首次启动测试进程曾因取 Chrome 的已清理进程环境而缺少 DISPLAY；已改为读取有效桌面服务环境，隔离 worker 正常启动。正式服务通过按机维护的 EnvironmentFile 配置桌面变量。
 

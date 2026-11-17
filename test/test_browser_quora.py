@@ -41,6 +41,15 @@ class ParserTests(unittest.TestCase):
         for value in (None, 0, True, "2026-11-17", -10):
             self.assertEqual(quora.iso_time(value), "")
 
+    def test_deleted_spans_are_not_report_text_or_images(self):
+        body, images = quora.qtext({"sections": [{"spans": [
+            {"text": "Current text"},
+            {"text": "Deleted claim", "modifiers": {"is_deleted": True,
+                "image": "https://qph.cf2.quoracdn.net/deleted.webp"}},
+        ]}]})
+        self.assertEqual(body, "Current text")
+        self.assertEqual(images, [])
+
     def test_wrong_answer_search_snippet_and_missing_json_fail(self):
         for html, url in [((FIX / "answer.html").read_text(), ANSWER + "-2"),
                           ((FIX / "search.html").read_text(), ANSWER), ("<html>preview only</html>", ANSWER)]:
