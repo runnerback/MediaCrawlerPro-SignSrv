@@ -49,6 +49,7 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
             x = XhsSession(Path(d), nas_proxy="http://localhost:7899", daily_limit=40)
             clock = datetime.now(timezone(timedelta(hours=8))).replace(hour=12, minute=0, second=0, microsecond=0).timestamp()
             with patch('browser_worker.runtime.time.time', return_value=clock):
+                x.state['paused'] = False  # 已确认会话后才可能进入纯预算等待。
                 x.state['hits'] = [clock - 1800] * 38
                 x.pause('旧日预算不足', 'quota')
                 await x.close()
@@ -67,12 +68,22 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
             await x.close()
 
     async def test_expired_local_budget_recovers_without_erasing_hits(self):
+        self.s.state['paused'] = False
         with patch('browser_worker.runtime.time.time', return_value=1800000000):
             self.s.state['hits'] = [1799999399] * 25
             self.s.pause('预算不足', 'rate')
             self.s.check_paused(required=6)
         self.assertFalse(self.s.state['paused'])
         self.assertEqual(len(self.s.state['hits']), 25)
+
+    async def test_budget_cannot_replace_session_fault_or_enable_automatic_recovery(self):
+        for kind in ('session', 'login', 'risk', 'denied'):
+            self.s.pause('需确认的会话故障', kind)
+            self.s.pause('后台请求超预算', 'rate')
+            with self.assertRaises(WorkerError) as error:
+                self.s.check_paused()
+            self.assertEqual(error.exception.kind, kind)
+            self.assertEqual(error.exception.message, '需确认的会话故障')
 
     async def test_risk_and_ui_pause_keep_exact_cause_across_restart(self):
         for kind in ('risk', 'ui'):

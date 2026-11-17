@@ -1,8 +1,8 @@
 # Quora 浏览器与资讯流水线
 
-- 文档版本：v1.0；更新时间：2026-11-17。
-- 实现：worker 0.8.0，协议仍为 `/browser/v1`；Python 指引 v2.36，ECS v3.774。
-- 发布状态：代码与隔离验证完成，**尚未生产部署**。生产抖音／小红书保持 0.7.0。开发清单见 [工作区接入清单](../../docs/quora-integration.md)。
+- 文档版本：v1.1；更新时间：2026-11-17。
+- 实现：worker 0.8.1，协议仍为 `/browser/v1`；Python 指引 v2.37，ECS v3.775。
+- 发布状态：Ubuntu、Bridge、ECS 后端与客户端已部署；三平台 worker 为 0.8.1。生产模型报告与完整定时轮次仍待验收。开发清单见 [工作区接入清单](../../docs/quora-integration.md)。
 
 ## 已选方案与范围
 
@@ -19,15 +19,15 @@
 
 搜索解析故障只暂停 search；详情解析故障只暂停 read。登录失效、平台验证、Chrome 断开保护整个会话，不自动换通道／出口。内容自身 `restricted/unavailable` 不暂停其他公开内容。真实测试发现 NAS 未登录页面返回 **403 + Sign in to continue**，已优先识别为 login，而不是仅凭 403 推断风控。网页登录检查读 `ansFrontendGlobals.settings.isLoggedIn`，不发额外平台登录 API。
 
-初始容量为 **20 次／滚动 10 分钟、100 次／+08 自然日**；网页内容 document 与 GraphQL 请求计入，搜索建议、已识别引导查询单列，静态资源和图片下载排除。首次普通 Chrome 探针在台账接入前，不能把后续台账当作当天全部探针流量；隔离 worker 验证开始后保留所有 hits。
+当前容量为 **60 次／滚动 10 分钟、100 次／+08 自然日**；网页内容 document 与 GraphQL 请求计入，搜索建议、已识别引导查询单列，静态资源和图片下载排除。首次普通 Chrome 探针在台账接入前，不能把后续台账当作当天全部探针流量；隔离 worker 验证开始后保留所有 hits。
 
-监控跨栏目共用 Quora 独立 FIFO，最小搜索间隔 **30 秒**；浏览器动作间隔 **25 秒**。这些是初始运行约束，不是风控安全阈值。每次搜索／详情预留 3 次内容请求，最终按实际观察记账。问答不排队；报告与监控预读可等待最多 60 秒，再执行最多 38 秒。ECS Quora 搜索和详情关闭断线重发。
+监控跨栏目共用 Quora 独立 FIFO，最小搜索间隔 **30 秒**；浏览器动作间隔 **25 秒**。这些是初始运行约束，不是风控安全阈值。每次搜索／详情预留 8 次内容请求，最终按实际观察记账。问答不排队；报告与监控预读可等待最多 60 秒，再执行最多 38 秒。ECS Quora 搜索和详情关闭断线重发。
 
 ## 流水线接点
 
 Python `social/quora.py` 负责规范化，统一经 `base.run`；`SOCIAL_QUORA_ENABLED=0` 默认关闭。Quora 注册到 global/both、URL 识别、健康、内容库和 `SocialAdapter`。报告将完整正文写 `source.txt`、图片存 `report/screenshots`，`source.json` 保留来源身份、作者、时间、正文完整性及图片成功／预期数量。配图经 `SOCIAL_QUORA_NAS_PROXY` 固定 NAS 下载。
 
-ECS `platforms.js` 注册，关键词最多 5 个、默认推送上限 1 条、预读正文；已有栏目新增 Quora 关键词为空，不自动改变生产任务。来源卡片统一在 `cards/sources.js`，问答桥工具、market 提示及 persona 加入 Quora。报告排版、中文报告流程、Obsidian 与 red/wechat/x 分发复用现有图文实现。Obsidian 插件不需要新增平台采集逻辑。
+ECS `platforms.js` 注册，关键词最多 5 个、默认推送上限 2 条、预读正文；智驾 OTA 已按用户要求配置 `Tesla FSD`、`Tesla Autopilot`、`XPeng XNGP`，其余栏目 Quora 关键词仍为空。来源卡片统一在 `cards/sources.js`，问答桥工具、market 提示及 persona 加入 Quora。报告排版、中文报告流程、Obsidian 与 red/wechat/x 分发复用现有图文实现。Obsidian 插件不需要新增平台采集逻辑。
 
 ## 验证记录与限制
 
@@ -39,18 +39,31 @@ ECS `platforms.js` 注册，关键词最多 5 个、默认推送上限 1 条、�
 - Python 详情经 worker、原图下载与 source 文件落盘通过，**1/1 配图**成功；含动作间隔等待约 22.4 秒，内容库规范标识为 `quora-article-…`。临时输出不写生产 PG／vault。
 - 离线覆盖 URL 边界、日期未知、稳定身份、回答与文章解析、访问受限、详情不混用搜索预览、故障隔离、预算、30 秒调度、断线不重发、任务制备失败终止、报告排版、Obsidian 及三渠道产物。模型调用使用桩；没有向群发测试卡，也未宣称完成生产模型报告验收。
 
-最终回归：worker 92 项；Python 适配、操作健康、浏览器与分发模型 45 项，既有社媒回归 55 项，Python 部署 3 项；ECS／Bridge／监控／告警 110 项，部署与同步排除项 5 项，合计 310 项通过。前端 `tsc -b`、部署脚本语法和改动空白检查通过。缺 worker 凭证和本机断连均保持专用浏览器来源及真实故障类别，不提示同步 CookieBridge。
 
-收尾已停止隔离 worker 及其 Quora Chrome，8996/8997 已关闭；profile 和 state 保留。停止前 search/read 健康、无暂停、无在途任务；保留 16 次预算内请求及 16 次辅助请求。DY/XHS 生产 worker、资源服务和旧签名服务仍 active，启动时间分别维持 15:58:43、15:58:36、15:59:42（2026-11-17 +08）及 2026-11-05 18:31:32，本次未重启。
+开发验收收尾时已停止隔离 worker 及其 Quora Chrome，8996/8997 已关闭；profile 和 state 保留。停止前 search/read 健康、无暂停、无在途任务；保留 16 次预算内请求及 16 次辅助请求。DY/XHS 生产 worker、资源服务和旧签名服务仍 active，启动时间分别维持 15:58:43、15:58:36、15:59:42（2026-11-17 +08）及 2026-11-05 18:31:32，本次未重启。
 
 证据与专用登录资料在 Ubuntu 私有目录 `/home/zhang/.local/state/mediacrawler-quora-poc-20261117/`，不随代码同步；Git 中 fixture 根据真实结构脱敏，正文、作者和标识为合成数据。首次启动测试进程曾因取 Chrome 的已清理进程环境而缺少 DISPLAY；已改为读取有效桌面服务环境，隔离 worker 正常启动。正式服务通过按机维护的 EnvironmentFile 配置桌面变量。
+
+## 生产发布与故障修正（2026-11-17）
+
+用户授权部署及 OTA 配置：每轮最多 2 条，三个英文关键词；已有 09:00 定时、推送群和其他平台配置保留。通过固定清单发布，未夹带其他模块。Bridge `/ready` 返回 22 个工具，经 ECS 的部署探针通过；客户端配置接口返回 Quora 页签、三个关键词和上限 2。
+
+登录迁移初次失败是桌面环境问题：systemd 缺 D-Bus 会话地址，Chrome 无法解密原 profile 的 v11 Cookie，另存成 v10 匿名 Cookie。停止 Quora 后恢复原 profile、补齐桌面密钥环环境，原登录恢复；不复制日常浏览器、不改密码存储方式。失败副本保存在私有备份目录。
+
+生产读取一条 540 字符完整正文（1.59 秒）后发生过后续 GraphQL HTTP 403。旧代码直接把所有 403 当作 risk，未记录 queryName，因此无法追溯该次具体拒绝原因，不能断定验证码或认定平台封禁。用户与程序均未看到可见验证码；保留暂停时仅复现同一详情一次，正文及 8 个后续接口全为 200。0.8.1 新增 `denied`：未确认原因的 403 仍保护整个会话，但不误报已出现验证码；明确 challenge 或 429 仍按 risk，401 按 login。拒绝记录保留时间、接口名、状态、操作、请求类别与是否在任务内，不记录请求变量、Cookie 或正文。
+
+本次诊断、网页预取及人工页面操作使旧窗口达到 28/20，这属于本地容量保护。滚动预算改为 60/10 分钟，日预算仍 100，动作 25 秒／监控搜索 30 秒；预留由 3 改 8，按实际请求计费，用量全部保留。修复后台预算暂停覆盖登录／验证／拒绝暂停的错误，避免时间窗口释放后意外恢复。确认当前网页登录正常且没有新拒绝后，人工恢复 worker，并仅移除这一次旧 403 的两条 Quora 冷却；旧值存档，未清预算。
+
+关键词实测：`Tesla FSD update` 近期结果为空，改用简短功能名称，由 OTA 业务筛选判定升级相关性。最终 ECS → 队列 → 隧道 → Python → Chrome 搜索 `Tesla FSD` 返回 10 条，1.776 秒。等待后续请求完成后无新拒绝、无暂停；三平台搜索／详情健康和冷却均正常，Quora 保留已用 54/100、当时滚动 16/60。完整生产模型报告和次日定时轮次不计作已验收，也未发送测试群卡。
+
+离线最终覆盖：worker 96、Python 适配／健康／分发模型 46、旧社媒 55、Python 部署 3、ECS／Bridge／监控／告警及部署 117，共 317 项；前端正式构建通过。Ubuntu 备份在 `/home/zhang/.local/state/mediacrawler-quora-deploy-20261117/`，ECS 备份在 `/root/deploy-backups/quora-20261117/`；包含部署前代码、配置与状态，登录资料及抓取证据不入 Git。
 
 ## 发布与回退清单
 
 1. 明确部署指令后，检查 Ubuntu／ECS／Bridge 在途任务和允许发布时段，先备份代码、三平台状态及 Quora 专用资料。生产 .env、CookieBridge、vault、数据库和用户定时配置不覆盖。
-2. Quora `.env` 单独配置 `BROWSER_WORKER_TOKEN`、`BROWSER_NAS_PROXY_URL`、真实 DISPLAY/XAUTHORITY 等，路径 `/etc/mediacrawler-browser-quora.env`、0600。与其它平台不共用 token。Chrome 全部退出后才能将已经验证的 Quora profile 迁入 `/var/lib/mediacrawler-browser/quora/profile`；保留 Quora state 中的用量，不清预算。不要复制日常 Chrome。
+2. Quora `.env` 单独配置 `BROWSER_WORKER_TOKEN`、`BROWSER_NAS_PROXY_URL`、真实 DISPLAY/XAUTHORITY 及 `DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus` 等，路径 `/etc/mediacrawler-browser-quora.env`、0600。与其它平台不共用 token。Chrome 全部退出后才能将已经验证的 Quora profile 迁入 `/var/lib/mediacrawler-browser/quora/profile`；保留 Quora state 中的用量，不清预算。不要复制日常 Chrome。
 3. 先 DRY_RUN 比对。SignSrv 通过 `deploy-ubuntu.sh browser-quora` 发布独立单元；共享源码升级在同一维护窗口完成 DY/XHS worker 的兼容同步和健康确认，旧 signsrv 不重启。脚本不自动 enable 新单元，验收后再设置常驻启动。
 4. Python 使用 `deploy-ubuntu.sh social`，已补齐 `routes/social.py` 与 `report/platform_adapter.py`，不能只复制 Quora 文件。配置 `SOCIAL_QUORA_ENABLED=1`、`BROWSER_QUORA_WORKER_TOKEN` 和与 worker 相同的 `SOCIAL_QUORA_NAS_PROXY`。先确认独立登录及操作健康，再启用。
-5. ECS 通过 `tools/deploy-ecs.sh backend` 完整发布本次平台注册／卡片／队列改动，前端按既有构建和 frontend 目标发布；`backend-browser` 仅包含其原窄范围及新依赖队列，不足以首次注册 Quora。部署检查已加入 `quora-browser-pace.json` 在途状态，data 继续排除。Bridge 通过 `tools/deploy-bridge.sh bridge` 同步工具和 persona。
+5. ECS 通过 `tools/deploy-ecs.sh backend-quora` 固定八文件发布平台注册／OTA 默认词／卡片／队列及告警，前端按既有构建和 frontend 目标发布；`backend-browser` 仅包含其原窄范围及新依赖队列，不足以首次注册 Quora。部署检查已加入 `quora-browser-pace.json` 在途状态，data 继续排除。Bridge 通过 `tools/deploy-bridge.sh bridge` 同步工具和 persona。
 6. 验收 `/social/health` 操作来源和预算、桥 `/ready`、ECS `/api/health/deep`；配置少量英文关键词，再做一条完整生产报告和分发稿验收。群发测试需另有明确发送指令。
 7. 回退先关闭 `SOCIAL_QUORA_ENABLED`、清空或停用 Quora 关键词，保留内容库、profile、state 和已生成文件；源码按兼容组合恢复。不要用旧 state 覆盖新增请求成本。

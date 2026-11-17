@@ -1,6 +1,7 @@
 """Quora 独立原生 Chrome：固定 NAS，网页 SSR 搜索与单条正文，禁止内部接口重放。"""
 import asyncio
 import json
+import re
 import time
 from urllib.parse import urlencode, urlsplit, parse_qs
 
@@ -23,7 +24,7 @@ class QuoraSession(Session):
     def __init__(self, *args, **kwargs):
         # 初始运行容量，不宣称平台安全阈值；按实际内容文档和 GraphQL 请求记账。
         kwargs.setdefault("daily_limit", 100)
-        kwargs.setdefault("window_limit", 20)
+        kwargs.setdefault("window_limit", 60)
         super().__init__(*args, **kwargs)
         self.read_lock = asyncio.Lock()
         self.read_queued = 0
@@ -32,6 +33,7 @@ class QuoraSession(Session):
         result = super().status()
         result["capabilities"] = {"browser_read": True, "browser_search": True, "pagination": False}
         result["queued_reads"] = self.read_queued
+        result["recent_refusals"] = self.state.get("quora_refusals", [])
         return result
 
     @staticmethod
@@ -69,11 +71,24 @@ class QuoraSession(Session):
 
     def response_seen(self, response):
         super().response_seen(response)
-        # 登录墙的文档 403 由 navigate 结合页面识别；后续 GraphQL 拒绝也保护会话。
+        # 登录墙的文档 403 由 navigate 结合页面识别。后续拒绝单独留证，不能仅凭 403 宣称验证码。
         if "/graphql/" in urlsplit(response.url).path and self.any_params(response.request) is not None:
-            kind = "login" if response.status == 401 else "risk" if response.status in (403, 429) else None
+            challenged = response.headers.get("cf-mitigated") == "challenge"
+            kind = "login" if response.status == 401 else "risk" if challenged or response.status == 429 else "denied" if response.status == 403 else None
             if kind:
-                self.budget_error = WorkerError(kind, f"Quora 页面后续请求被拒绝（HTTP {response.status}）")
+                try:
+                    payload = json.loads(response.request.post_data or "{}")
+                    name = payload.get("queryName", "") if isinstance(payload, dict) else ""
+                except ValueError:
+                    name = ""
+                name = name if isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9_]{1,120}", name) else "unknown"
+                operation, category = self._request_type(response.request)
+                record = {"at": time.time(), "path": urlsplit(response.url).path, "status": response.status,
+                          "query_name": name, "operation": operation, "category": category,
+                          "active": self.active, "cf_challenge": challenged, "kind": kind}
+                self.state["quora_refusals"] = (self.state.get("quora_refusals", []) + [record])[-10:]
+                detail = "平台明确要求验证" if challenged else "平台请求频率限制" if response.status == 429 else "登录请求被拒绝" if kind == "login" else "尚未确认验证码或拒绝原因"
+                self.budget_error = WorkerError(kind, f"Quora 请求被拒绝（HTTP {response.status}；{name}）；{detail}")
                 self.pause(self.budget_error.message, kind)
 
     async def visible_verification(self):
@@ -112,7 +127,8 @@ class QuoraSession(Session):
             raise WorkerError("risk", "Quora 出现验证界面，请人工处理")
         status = response.status if response else 0
         if status in (403, 429):
-            raise WorkerError("risk", f"Quora 拒绝页面请求（HTTP {status}），停止自动任务")
+            kind = "risk" if status == 429 or response.headers.get("cf-mitigated") == "challenge" else "denied"
+            raise WorkerError(kind, f"Quora 拒绝页面请求（HTTP {status}）；" + ("平台限流或验证" if kind == "risk" else "尚未确认验证码或拒绝原因"))
         if status == 401:
             raise WorkerError("login", "Quora 登录已失效")
         if status in (404, 410):
@@ -138,7 +154,7 @@ class QuoraSession(Session):
         return quora.parse_search(html, req.limit)
 
     async def search(self, req):
-        return await self.run_action(req, lambda: self.perform_search(req), reserve=3, operation="search")
+        return await self.run_action(req, lambda: self.perform_search(req), reserve=8, operation="search")
 
     async def perform_read(self, req):
         await self.login_state()
@@ -150,7 +166,7 @@ class QuoraSession(Session):
 
     async def read(self, req):
         if not req.wait:
-            return await self.run_action(req, lambda: self.perform_read(req), reserve=3, operation="read")
+            return await self.run_action(req, lambda: self.perform_read(req), reserve=8, operation="read")
         self.read_queued += 1
         acquired = False
         try:
@@ -159,8 +175,8 @@ class QuoraSession(Session):
                     await self.read_lock.acquire()
                     acquired = True
                     while True:
-                        self.check_paused(required=3, operation="read")
-                        self.check_budget(3)
+                        self.check_paused(required=8, operation="read")
+                        self.check_budget(8)
                         if not self.browser_alive():
                             raise WorkerError("session", "Quora 专用 Chrome 已关闭")
                         left = self.action_gap - (time.time() - self.state.get("last_started", 0))
@@ -169,7 +185,7 @@ class QuoraSession(Session):
                         await asyncio.sleep(0.25)
             except TimeoutError:
                 raise WorkerError("gap", "Quora 报告读取排队超过 60 秒") from None
-            return await self.run_action(req, lambda: self.perform_read(req), reserve=3, operation="read")
+            return await self.run_action(req, lambda: self.perform_read(req), reserve=8, operation="read")
         finally:
             if acquired:
                 self.read_lock.release()

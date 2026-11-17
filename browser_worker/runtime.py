@@ -65,7 +65,10 @@ class Session(Accounting):
         temp.replace(self.file)
 
     def pause(self, reason, kind="session", operation=None):
-        if operation and kind not in ("login", "risk", "session", "rate", "quota"):
+        # 后台请求超出本地预算不能覆盖登录／验证等会话暂停，否则窗口到期会误恢复。
+        if kind in ("rate", "quota") and self.state.get("paused") and self.state.get("reason_kind") not in ("rate", "quota"):
+            return
+        if operation and kind not in ("login", "risk", "denied", "session", "rate", "quota"):
             self.state["operations"][operation] = {"paused": True, "kind": kind, "error": reason, "at": time.time()}
             self.save()
             return
@@ -236,7 +239,8 @@ class Session(Accounting):
             try:
                 self.check_budget(required=0)
             except WorkerError as e:
-                self.budget_error = e
+                if not self.budget_error or self.budget_error.kind not in ("login", "risk", "denied", "session"):
+                    self.budget_error = e
                 self.pause(e.message, e.kind)
             self.save()
 
@@ -480,7 +484,7 @@ class Session(Accounting):
                 self.save()
                 return result
         except WorkerError as e:
-            if e.kind in ("risk", "login", "parse", "session", "ui", "network"):
+            if e.kind in ("risk", "denied", "login", "parse", "session", "ui", "network"):
                 self.pause(e.message, e.kind, operation=operation)
             raise
         except asyncio.CancelledError:

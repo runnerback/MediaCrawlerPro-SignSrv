@@ -133,3 +133,34 @@ class QuoraSessionTests(unittest.IsolatedAsyncioTestCase):
             await self.s.navigate(ANSWER)
         self.assertEqual(error.exception.kind,'login')
         self.s.page = None
+
+    async def test_unexplained_403_is_denied_and_records_safe_query_metadata(self):
+        request=SimpleNamespace(url='https://www.quora.com/graphql/gql_para_POST',resource_type='xhr',
+                                post_data=json.dumps({'queryName':'AnswerPageFooterLoaderQuery','variables':{'private':'never-log'}}))
+        self.s.response_seen(SimpleNamespace(url=request.url,request=request,status=403,headers={}))
+        self.assertEqual(self.s.state['reason_kind'],'denied')
+        self.assertTrue(self.s.state['paused'])
+        records=self.s.status()['recent_refusals']
+        self.assertEqual(records[-1]['query_name'],'AnswerPageFooterLoaderQuery')
+        self.assertNotIn('never-log',json.dumps(records))
+        self.s.pause('滚动预算不足','rate')
+        self.assertEqual(self.s.state['reason_kind'],'denied')
+        with self.assertRaises(WorkerError) as error: self.s.check_paused()
+        self.assertEqual(error.exception.kind,'denied')
+
+    async def test_explicit_challenge_and_rate_response_remain_risk(self):
+        request=SimpleNamespace(url='https://www.quora.com/graphql/gql_para_POST',resource_type='xhr',post_data='{}')
+        for status,headers in [(403,{'cf-mitigated':'challenge'}),(429,{})]:
+            self.s.response_seen(SimpleNamespace(url=request.url,request=request,status=status,headers=headers))
+            self.assertEqual(self.s.state['reason_kind'],'risk')
+
+    async def test_action_denial_stops_both_operations(self):
+        self.s.perform_search=AsyncMock(side_effect=WorkerError('denied','HTTP 403'))
+        with self.assertRaises(WorkerError):
+            await self.s.search(SearchRequest(platform='quora',request_id='denied-search',query='driver'))
+        self.assertTrue(self.s.state['paused'])
+        self.assertEqual(self.s.state['operations'],{})
+        self.s.perform_read=AsyncMock()
+        with self.assertRaises(WorkerError):
+            await self.s.read(QuoraReadRequest(request_id='denied-read',url=ANSWER))
+        self.s.perform_read.assert_not_awaited()
