@@ -38,8 +38,10 @@ class Session:
         else:
             self.state.update(paused=True, reason_kind="session", reason="进程启动，等待专用浏览器会话确认")
         self.save()
-        self.daily_limit = daily_limit if daily_limit is not None else (80 if self.platform == "dy" else 40)
-        self.window_limit = window_limit if window_limit is not None else (24 if self.platform == "dy" else 12)
+        # 当前 9 个抖音 / 11 个小红书关键词，兼顾完整监控、手动复测及报告读取。
+        # 这里只限制请求容量；搜索节奏、动作间隔和平台验证暂停分别保持。
+        self.daily_limit = daily_limit if daily_limit is not None else 160
+        self.window_limit = window_limit if window_limit is not None else (32 if self.platform == "dy" else 24)
         self.context = self.page = self.playwright = None
         self.browser = self.native_process = None
         self.busy = False

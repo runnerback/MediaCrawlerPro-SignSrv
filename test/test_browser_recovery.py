@@ -20,21 +20,50 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
         await self.s.close()
         self.tmp.cleanup()
 
-    async def test_nine_keywords_six_requests_each_fit_dy_budget(self):
-        self.assertEqual((self.s.window_limit, self.s.daily_limit), (24, 80))
+    async def test_two_dy_rounds_leave_report_and_qa_capacity(self):
+        self.assertEqual((self.s.window_limit, self.s.daily_limit), (32, 160))
         clock = datetime.now(timezone(timedelta(hours=8))).replace(hour=12, minute=0, second=0, microsecond=0).timestamp()
-        for word in range(9):
+        for word in range(18):
             with patch('browser_worker.runtime.time.time', return_value=clock + word * 240):
                 self.s.check_budget(required=6)
                 for i in range(6):
                     self.s.request_seen(SimpleNamespace(url='https://www.douyin.com/aweme/v1/web/general/search/single/?offset=0'))
-        self.assertEqual(self.s.today_count(), 54)
+        self.assertEqual(self.s.today_count(), 108)
         self.assertIsNone(self.s.budget_error)
 
-    async def test_xhs_budget_remains_separate(self):
+    async def test_xhs_three_rounds_of_eleven_keywords_fit_separate_budget(self):
         with tempfile.TemporaryDirectory() as d:
             x = XhsSession(Path(d), nas_proxy="http://localhost:7899")
-            self.assertEqual((x.window_limit, x.daily_limit), (12, 40))
+            self.assertEqual((x.window_limit, x.daily_limit), (24, 160))
+            clock = datetime.now(timezone(timedelta(hours=8))).replace(hour=12, minute=0, second=0, microsecond=0).timestamp()
+            for word in range(33):
+                with patch('browser_worker.runtime.time.time', return_value=clock + word * 240):
+                    x.check_budget(required=4)
+                    x.state['hits'].extend([clock + word * 240] * 4)
+            self.assertEqual(x.today_count(), 132)
+            self.assertEqual(self.s.today_count(), 0)
+            await x.close()
+
+    async def test_new_budget_keeps_old_usage_and_still_stops_at_limit(self):
+        with tempfile.TemporaryDirectory() as d:
+            x = XhsSession(Path(d), nas_proxy="http://localhost:7899", daily_limit=40)
+            clock = datetime.now(timezone(timedelta(hours=8))).replace(hour=12, minute=0, second=0, microsecond=0).timestamp()
+            with patch('browser_worker.runtime.time.time', return_value=clock):
+                x.state['hits'] = [clock - 1800] * 38
+                x.pause('旧日预算不足', 'quota')
+                await x.close()
+                x = XhsSession(Path(d), nas_proxy="http://localhost:7899")
+                x.check_paused(required=4)
+                self.assertFalse(x.state['paused'])
+                self.assertEqual(x.today_count(), 38)
+                x.state['hits'] = [clock - 1800] * 157
+                with self.assertRaises(WorkerError) as e:
+                    x.check_budget(required=4)
+                self.assertEqual(e.exception.kind, 'quota')
+                x.state['hits'] = [clock] * 21
+                with self.assertRaises(WorkerError) as e:
+                    x.check_budget(required=4)
+                self.assertEqual(e.exception.kind, 'rate')
             await x.close()
 
     async def test_expired_local_budget_recovers_without_erasing_hits(self):
