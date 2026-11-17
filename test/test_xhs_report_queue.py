@@ -16,6 +16,7 @@ class ReportQueueTests(unittest.IsolatedAsyncioTestCase):
         self.s = XhsSession(Path(self.tmp.name), nas_proxy="http://localhost:7899")
         self.s.state['paused'] = False
         self.s.browser_alive = lambda: True
+        self.s.activate_page = AsyncMock()
         self.s.action_gap = 0.04
         self.s.perform_read = AsyncMock(return_value={'note': {}, 'comments': []})
 

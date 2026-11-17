@@ -48,7 +48,7 @@ class BrowserLifecycle:
 
     async def connect_browser(self):
         """由持有 busy 的调用者执行一次；复用原 profile 和现有进程（若工作标签被关）。"""
-        if self.native_process is None or self.native_process.poll() is not None:
+        if self.native_process is None or self.native_process.poll() is not None or (self.browser is not None and not self.browser.is_connected()):
             await self.close_browser()
             self.native_process = native.launch(self.root, self.nas_proxy, inspect=True, start_blank=True, platform=self.platform)
         if not await native.wait_ready(self.native_process, platform=self.platform):

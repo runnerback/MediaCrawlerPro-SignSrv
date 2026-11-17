@@ -116,17 +116,19 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.s.page.url = "https://www.douyin.com/jingxuan"
         self.s.page.locator = lambda selector: AsyncMock()
         self.s.state["paused"] = False
+        self.s.activate_page = AsyncMock()
 
     def record(self, offset=0):
         self.s.request_seen(SimpleNamespace(url=f"https://www.douyin.com/aweme/v1/web/general/search/single/?offset={offset}"))
 
-    async def test_restart_keeps_budget_and_pauses(self):
+    async def test_restart_keeps_budget_and_waits_for_task(self):
         self.record()
         self.s.state["paused"] = False
         self.s.save()
         await self.s.close()
         self.s = Session(Path(self.temp.name), nas_proxy="http://127.0.0.1:7899")
-        self.assertTrue(self.s.status()["paused"])
+        self.assertFalse(self.s.status()["paused"])
+        self.assertEqual(self.s.status()["lifecycle"]["state"], "idle")
         self.assertEqual(self.s.today_count(), 1)
 
     async def test_duplicate_profile_lock(self):
@@ -134,9 +136,12 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
             Session(Path(self.temp.name), nas_proxy="http://127.0.0.1:7899")
 
     async def test_no_login_no_search(self):
+        self.s.connect_browser = AsyncMock()
+        self.s.activate_page = AsyncMock()
+        self.s.wait_login_ready = AsyncMock(side_effect=WorkerError("login", "login required"))
         with self.assertRaises(WorkerError) as e:
             await self.s.search(self.request())
-        self.assertEqual(e.exception.kind, "session")
+        self.assertEqual(e.exception.kind, "login")
 
     async def test_nas_config_required(self):
         for value in ["", "direct://", "http://user:password@localhost:1234"]:

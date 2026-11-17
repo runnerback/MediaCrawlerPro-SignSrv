@@ -100,14 +100,15 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.s.page = Mock(); self.s.page.is_closed.return_value = False
         self.s.browser = Mock(); self.s.browser.is_connected.return_value = False
         self.assertFalse(self.s.status()['browser_open'])
-        with self.assertRaises(WorkerError) as e:
-            await self.s.health()
-        self.assertEqual(e.exception.kind, 'session')
+        h = await self.s.health()
+        self.assertIsNone(h['logged_in'])
+        self.assertEqual(h['lifecycle']['state'], 'idle')
         self.s.browser = None
 
     async def test_filter_timeout_is_ui_and_preserves_phase(self):
         self.s.state['paused'] = False
         self.s.browser_alive = lambda: True
+        self.s.activate_page = AsyncMock()
         self.s.visible_verification = AsyncMock(return_value=False)
         self.s.page_diagnostic = AsyncMock()
         async def fail():
@@ -126,6 +127,7 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
     async def test_input_hydration_timeout_is_ui_before_search(self):
         self.s.state['paused'] = False
         self.s.browser_alive = lambda: True
+        self.s.activate_page = AsyncMock()
         self.s.visible_verification = AsyncMock(return_value=False)
         self.s.page_diagnostic = AsyncMock()
         async def fail():

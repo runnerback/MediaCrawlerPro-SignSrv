@@ -84,6 +84,7 @@ class QuoraSessionTests(unittest.IsolatedAsyncioTestCase):
         self.s = QuoraSession(Path(self.temp.name), nas_proxy='http://localhost:7899')
         self.s.state['paused'] = False
         self.s.browser_alive = lambda: True
+        self.s.activate_page = AsyncMock()
         self.s.action_gap = 0
 
     async def asyncTearDown(self):

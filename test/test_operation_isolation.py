@@ -19,6 +19,7 @@ class IsolationTests(unittest.IsolatedAsyncioTestCase):
         self.s = XhsSession(Path(self.tmp.name), nas_proxy="http://localhost:7899")
         self.s.state['paused'] = False
         self.s.browser_alive = lambda: True
+        self.s.activate_page = AsyncMock()
         self.s.login_state = AsyncMock(return_value={'logged_in': True})
         self.s.action_gap = 0
 
@@ -63,7 +64,7 @@ class IsolationTests(unittest.IsolatedAsyncioTestCase):
         self.s.save()
         await self.s.close()
         self.s = XhsSession(Path(self.tmp.name), nas_proxy='http://localhost:7899')
-        self.assertEqual(self.s.state['reason_kind'], 'session')  # 仍需正常启动确认
+        self.assertFalse(self.s.state['paused'])  # 浏览器待命，搜索故障独立保留
         self.assertEqual(self.s.state['operations']['search']['kind'], 'ui')
         self.assertEqual(self.s.today_count(), 1)
         self.assertEqual(self.s.costs()['legacy_unattributed'], 1)
