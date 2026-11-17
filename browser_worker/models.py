@@ -47,3 +47,10 @@ class SearchRequest(SessionRequest):
 
 class ObserveRequest(SearchRequest):
     confirmed: Literal[True]
+
+
+class ReadRequest(StrictModel):
+    platform: Literal["xhs"]
+    request_id: str = Field(min_length=8, max_length=80, pattern=r"^[a-zA-Z0-9_-]+$")
+    note_id: str = Field(pattern=r"^[a-f0-9]{24}$")
+    xsec_token: str = Field(default="", max_length=2048)

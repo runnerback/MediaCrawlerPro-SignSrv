@@ -90,6 +90,7 @@ def launch(root: Path, nas_proxy: str, *, inspect=False, start_blank=False, plat
     if inspect:
         # 避免误接入其它浏览器；不接受调用方传入任意调试地址。
         with socket.socket() as probe:
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             probe.bind(("127.0.0.1", port))
     prepare_profile(root)
     allowed = {"HOME", "USER", "LOGNAME", "PATH", "DISPLAY", "WAYLAND_DISPLAY",

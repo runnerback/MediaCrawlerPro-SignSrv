@@ -225,7 +225,9 @@ class Session:
             self.phase("ready")
             self.save()
             return {**self.status(), "busy": False}
-        except BaseException:
+        except BaseException as error:
+            self.state["diagnostic"]["exception"] = type(error).__name__
+            self.save()
             await self.close_browser()
             raise
         finally:
@@ -305,7 +307,33 @@ class Session:
             self.active, self.busy = False, False
             self.pause("人工对照结束，保持暂停，等待确认下一步")
 
+    async def perform_search(self, req):
+        # 通过页面搜索框提交，不直接跳结果 URL（后者可能是服务端首屏渲染）。
+        search_input = await self.search_input()
+        await search_input.fill(req.query, timeout=5000)
+        self.phase("submit_search")
+        result = await self.capture(lambda: self.page.get_by_role("button", name="搜索", exact=True).click(delay=100, timeout=5000), req.query, 0)
+        if req.publish_days:
+            if self.budget_error:
+                raise self.budget_error
+            self.check_budget(required=2)
+            self.phase("open_filter")
+            await self.page.mouse.move(0, 0)
+            await self.page.get_by_text("筛选", exact=True).hover(timeout=5000)
+            await self.page.get_by_text(FILTER_LABELS[req.publish_days], exact=True).wait_for(state="visible", timeout=5000)
+            self.phase("select_filter")
+            result = await self.capture(
+                lambda: self.page.get_by_text(FILTER_LABELS[req.publish_days], exact=True).click(timeout=5000),
+                req.query, req.publish_days,
+            )
+        return result
+
     async def search(self, req):
+        result = await self.run_action(req, lambda: self.perform_search(req), reserve=4 if req.publish_days else 2)
+        result["data"] = result["data"][:req.limit]
+        return result
+
+    async def run_action(self, req, action, *, reserve):
         if self.busy:
             raise WorkerError("gap", "浏览器正在执行任务")
         if self.state["paused"]:
@@ -315,7 +343,7 @@ class Session:
             raise WorkerError("login", "浏览器会话已关闭，请重新准备会话")
         # 原生页面实测每屏会预取一页：首屏预留 2 次，有筛选时预留 4 次。
         # 这是动作前的保守检查；实际请求仍由 request_seen 被动逐条记账。
-        self.check_budget(required=4 if req.publish_days else 2)
+        self.check_budget(required=reserve)
         now = time.time()
         self.state["requests"] = [r for r in self.state["requests"] if r[1] > now - 86400]
         if any(r[0] == req.request_id for r in self.state["requests"]):
@@ -329,29 +357,9 @@ class Session:
         self.busy, self.active, self.budget_error = True, True, None
         try:
             async with asyncio.timeout(38):
-                # 通过页面搜索框提交，不直接跳结果 URL（后者可能是服务端首屏渲染）。
-                search_input = await self.search_input()
-                await search_input.fill(req.query, timeout=5000)
-                self.phase("submit_search")
-                # 定位实际按钮并保留正常按下 / 释放间隔；瞬时点文字在重启后实测未触发搜索。
-                result = await self.capture(lambda: self.page.get_by_role("button", name="搜索", exact=True).click(delay=100, timeout=5000), req.query, 0)
-                if req.publish_days:
-                    if self.budget_error:
-                        raise self.budget_error
-                    self.check_budget(required=2)
-                    self.phase("open_filter")
-                    # 筛选容器由 mouseenter 展开；先移开，避免上次指针停留使 hover 不再触发。
-                    await self.page.mouse.move(0, 0)
-                    await self.page.get_by_text("筛选", exact=True).hover(timeout=5000)
-                    await self.page.get_by_text(FILTER_LABELS[req.publish_days], exact=True).wait_for(state="visible", timeout=5000)
-                    self.phase("select_filter")
-                    result = await self.capture(
-                        lambda: self.page.get_by_text(FILTER_LABELS[req.publish_days], exact=True).click(timeout=5000),
-                        req.query, req.publish_days,
-                    )
+                result = await action()
                 if self.budget_error:
                     raise self.budget_error
-                result["data"] = result["data"][:req.limit]
                 self.phase("complete")
                 self.save()
                 return result
@@ -371,7 +379,7 @@ class Session:
             except asyncio.TimeoutError:
                 verification = False
             try:
-                await asyncio.wait_for(self.page_diagnostic(req.query), 1)
+                await asyncio.wait_for(self.page_diagnostic(getattr(req, "query", "")), 1)
             except Exception:
                 self.state["diagnostic"]["page_inspection"] = "unavailable"
             error = (WorkerError("risk", "专用浏览器出现验证界面，请人工处理") if verification else

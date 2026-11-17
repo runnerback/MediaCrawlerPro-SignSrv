@@ -1,9 +1,18 @@
-"""小红书独立会话；先建立原生浏览器人工基线，再验收网页适配。"""
-import json
-from urllib.parse import urlsplit
+"""小红书原生 Chrome：网页搜索、筛选、详情与页面登录状态共用独立会话。"""
+import asyncio
+import re
+from urllib.parse import urlencode, urlsplit
+from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
+from . import native, xhs
 from .models import WorkerError
 from .runtime import Session
+
+LOGIN_STATE = """() => {
+    const s=window.__INITIAL_STATE__, u=v=>v&&v.__v_isRef?v.value:v;
+    return {logged_in:u(s?.user?.loggedIn), show_login:!!u(s?.login?.showLogin),
+            verification:!!u(s?.login?.inAntiSpamChecking) || !!u(s?.login?.inAntiSpamCheckLogin)};
+}"""
 
 
 class XhsSession(Session):
@@ -11,27 +20,186 @@ class XhsSession(Session):
     cookie_origin = "https://www.xiaohongshu.com"
     session_cookie_names = ("web_session",)
 
+    def __init__(self, *args, **kwargs):
+        self.response_tasks = set()
+        super().__init__(*args, **kwargs)
+
     def any_params(self, request):
-        u = urlsplit(request.url)
-        if u.hostname == "edith.xiaohongshu.com" and u.path.startswith("/api/sns/web/") and "/search/" in u.path:
-            return {}
-        return self.content_params(request)
+        return xhs.any_params(request)
 
     def content_params(self, request):
-        u = urlsplit(request.url)
-        if u.hostname != "edith.xiaohongshu.com":
-            return None
-        if u.path not in ("/api/sns/web/v1/search/notes", "/api/sns/web/v1/feed", "/api/sns/web/v2/comment/page"):
-            return None
+        return xhs.content_params(request)
+
+    def response_seen(self, response):
+        super().response_seen(response)
+        if self.content_params(response.request) is not None:
+            task = asyncio.create_task(self.inspect_response(response))
+            self.response_tasks.add(task)
+            task.add_done_callback(self.response_tasks.discard)
+
+    async def inspect_response(self, response):
+        # 预取 / 评论拒绝也暂停后续任务；不主动补发请求。
         try:
-            body = json.loads(request.post_data or "{}")
-            page = body.get("page", 1)
-        except (ValueError, TypeError, AttributeError):
-            page = 1
-        return {"offset": ["0" if page == 1 else "1"]}
+            self.check_http(response)
+            if xhs.is_detail_page(response.request):
+                return  # SSR 详情计入预算；HTML 内的笔记和登录状态由 perform_read 检查。
+            raw = await asyncio.wait_for(response.body(), 10)
+            if len(raw) > 10 * 1024 * 1024:
+                raise WorkerError("parse", "小红书响应超过大小上限")
+            xhs.payload_of(raw)
+        except WorkerError as error:
+            if error.kind in ("login", "risk", "parse"):
+                self.budget_error = error
+                self.pause(error.message)
+        except (Exception, asyncio.CancelledError):
+            return  # 不记录可能带 token 的异常原文。
 
-    async def search(self, req):
-        raise WorkerError("parse", "小红书网页适配尚未验收，自动搜索未启用")
+    @staticmethod
+    def check_http(response):
+        if response.status == 401:
+            raise WorkerError("login", "小红书网页要求重新登录")
+        if response.status in (403, 412, 429, 461, 471):
+            raise WorkerError("risk", "小红书网页拒绝请求或要求人工验证")
+        if response.status != 200:
+            raise WorkerError("network", "小红书网页响应 HTTP 异常")
 
-    async def observe(self, req):
-        raise WorkerError("parse", "小红书先进行人工基线，不使用抖音响应协议")
+    async def close_browser(self):
+        tasks = list(self.response_tasks)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        await super().close_browser()
+
+    async def settle_responses(self):
+        # 等已收到的预取 / 评论响应检查结束，避免主响应成功掩盖同时发生的拒绝。
+        if self.response_tasks:
+            await asyncio.gather(*list(self.response_tasks))
+        if self.budget_error:
+            raise self.budget_error
+
+    async def login_state(self):
+        if not self.context or not self.page or self.page.is_closed():
+            raise WorkerError("login", "请先打开小红书专用浏览器")
+        if urlsplit(self.page.url).hostname != "www.xiaohongshu.com":
+            raise WorkerError("parse", "小红书专用页面已离开支持的站点")
+        state = await self.page.evaluate(LOGIN_STATE)
+        if state.get("verification") or await self.visible_verification():
+            raise WorkerError("risk", "小红书出现验证界面，请人工处理")
+        if state.get("show_login") or state.get("logged_in") is False:
+            raise WorkerError("login", "小红书网页尚未登录")
+        if state.get("logged_in") is not True:
+            raise WorkerError("parse", "小红书页面登录状态尚未就绪")
+        cookies = await self.context.cookies(self.cookie_origin)
+        if not any(c["name"] == "web_session" and c["value"] for c in cookies):
+            raise WorkerError("login", "小红书专用浏览器没有登录会话")
+        return {"logged_in": True, "source": "rendered_page"}
+
+    async def health(self):
+        if self.state["paused"]:
+            raise WorkerError("login", "小红书专用会话暂停，需人工确认恢复")
+        if self.busy:
+            raise WorkerError("gap", "小红书浏览器正在执行任务")
+        return await self.login_state()
+
+    async def resume(self):
+        if self.busy:
+            raise WorkerError("gap", "小红书浏览器正在执行任务")
+        await self.login_state()
+        return await super().resume()
+
+    async def visible_verification(self):
+        if not self.context:
+            return False
+        for page in self.context.pages:
+            if await page.locator('[id*="captcha"], [class*="captcha_verify"], iframe[src*="captcha"]').evaluate_all(
+                    "els=>els.some(e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);return r.width>20&&r.height>20&&s.display!=='none'&&s.visibility!=='hidden'&&Number(s.opacity)>0.1&&!e.closest('[aria-hidden=true]')})"):
+                self.page = page
+                return True
+        return False
+
+    async def page_diagnostic(self, query):
+        if self.page and not self.page.is_closed():
+            self.state["diagnostic"]["page"] = await self.page.evaluate("""query=>({
+                ready:document.readyState, cards:document.querySelectorAll('section.note-item').length,
+                input_matches:[...document.querySelectorAll('input,textarea')].some(e=>e.value===query&&e.getBoundingClientRect().width>0)
+            })""", query)
+
+    async def capture(self, action, query, days, timeout_ms=30000):
+        async with self.context.expect_event("response", predicate=lambda r: xhs.matches(r.request, query, days), timeout=timeout_ms) as pending:
+            await action()
+        response = await pending.value
+        self.page = response.frame.page
+        self.check_http(response)
+        raw = await response.body()
+        self.state["diagnostic"]["response"] = {"bytes": len(raw), "content_type": response.headers.get("content-type", "")}
+        if len(raw) > 10 * 1024 * 1024:
+            raise WorkerError("parse", "小红书搜索响应超过大小上限")
+        try:
+            return xhs.parse_search(raw)
+        except WorkerError as error:
+            if error.kind == "parse":
+                path = self.root / "last-parse-response.bin"
+                path.write_bytes(raw)
+                path.chmod(0o600)
+            raise
+
+    async def perform_search(self, req):
+        await self.login_state()
+        if urlsplit(self.page.url).path != "/explore":
+            await self.page.goto(native.PLATFORMS["xhs"][1], wait_until="domcontentloaded", timeout=15000)
+        # 大屏为新 AI 搜索框，小屏为普通框；只操作已观察到的实际可见控件。
+        field = self.page.locator('#search-input-in-feeds:visible, #search-input-ai:visible, #search-input:visible')
+        await field.wait_for(state="visible", timeout=10000)
+        await self.page.wait_for_function("() => {const v=window.__INITIAL_STATE__?.user?.loggedIn;return typeof(v?.__v_isRef?v.value:v)==='boolean'}", timeout=5000)
+        await self.login_state()
+        await field.fill(req.query, timeout=5000)
+        self.phase("submit_search")
+        result = await self.capture(lambda: field.press("Enter", timeout=5000), req.query, 0)
+        if req.publish_days:
+            if self.budget_error:
+                raise self.budget_error
+            self.check_budget(required=2)
+            self.phase("open_filter")
+            await self.page.mouse.move(0, 0)
+            await self.page.locator('.filter.ai-chat-filter').hover(timeout=5000)
+            option = self.page.locator('.tags:not([aria-hidden="true"])').filter(has_text=re.compile("^" + re.escape(xhs.FILTER_LABELS[req.publish_days]) + "$"))
+            self.phase("select_filter")
+            result = await self.capture(lambda: option.click(delay=100, timeout=5000), req.query, req.publish_days)
+            await self.page.mouse.move(0, 0)
+        await self.settle_responses()
+        return result
+
+    async def read(self, req):
+        return await self.run_action(req, lambda: self.perform_read(req), reserve=4)
+
+    async def perform_read(self, req):
+        await self.login_state()
+        self.phase("open_note")
+        link = self.page.locator(f'a.cover[href*="/{req.note_id}"]:not([aria-hidden="true"])')
+        if await link.count() == 1 and await link.is_visible():
+            await link.click(delay=100, timeout=5000)
+        else:
+            suffix = "?" + urlencode({"xsec_token": req.xsec_token, "xsec_source": "pc_search"}) if req.xsec_token else ""
+            response = await self.page.goto(f"https://www.xiaohongshu.com/explore/{req.note_id}" + suffix,
+                                           wait_until="domcontentloaded", timeout=20000)
+            if response:
+                self.check_http(response)
+        self.phase("read_note")
+        # 网页先把搜索卡片放进详情 map（已有 noteId，但 time=0、正文/图片未加载）。
+        # 不能只等 id 出现，否则会把占位卡当成一篇空正文成功返回。
+        await self.page.wait_for_function("""id=>{const v=window.__INITIAL_STATE__?.note?.noteDetailMap;
+            const m=v?.__v_isRef?v.value:v,n=m?.[id]?.note;
+            return n?.noteId===id&&Number(n.time)>0&&typeof n.desc==='string';}""", arg=req.note_id, timeout=12000)
+        await self.login_state()
+        try:
+            await self.page.wait_for_function("""id=>{const v=window.__INITIAL_STATE__?.note?.noteDetailMap;
+                const m=v?.__v_isRef?v.value:v;return m?.[id]?.comments?.firstRequestFinish;}""", arg=req.note_id, timeout=2000)
+        except PlaywrightTimeoutError:
+            pass  # 不为评论追加请求；拒绝响应另由被动监听器处理。
+        data = await self.page.evaluate("""id=>{const v=window.__INITIAL_STATE__?.note?.noteDetailMap;
+            const m=v?.__v_isRef?v.value:v,n=m[id];return {note:n.note,comments:n.comments?.list||[]};}""", req.note_id)
+        note = xhs.clean_note(data["note"], detail=True)
+        if note["note_id"] != req.note_id:
+            raise WorkerError("parse", "小红书页面笔记与请求不匹配")
+        await self.settle_responses()
+        return {"note": note, "comments": xhs.clean_comments(data["comments"]), "adapter_version": xhs.ADAPTER_VERSION}

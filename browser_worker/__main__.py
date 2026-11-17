@@ -11,7 +11,7 @@ import tornado.httpserver
 import tornado.web
 from pydantic import ValidationError
 
-from .models import ObserveRequest, ResumeRequest, SearchRequest, SessionRequest, WorkerError
+from .models import ObserveRequest, ReadRequest, ResumeRequest, SearchRequest, SessionRequest, WorkerError
 from .runtime import Session
 
 
@@ -52,6 +52,12 @@ class Handler(tornado.web.RequestHandler):
             elif action == "search":
                 req = validate(SearchRequest)
                 coro = session.search(req)
+            elif action == "read":
+                req = validate(ReadRequest)
+                coro = session.read(req)
+            elif action == "session/health" and session.platform == "xhs":
+                validate(SessionRequest)
+                coro = session.health()
             elif action == "session/observe":
                 req = validate(ObserveRequest)
                 coro = session.observe(req)

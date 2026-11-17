@@ -1,25 +1,61 @@
 # 小红书专用浏览器接入
 
-- **文档版本**：v0.1；更新时间：2026-11-16。
-- **状态**：用户已授权沿用原生 Chrome 方案；0.5.0 正在准备独立人工基线。自动搜索 / 详情尚未验收，生产小红书禁用开关保留。
+- **文档版本**：v1.0；更新时间：2026-11-16。
+- **程序版本**：小红书 worker 0.5.3，网页适配 `xhs-web-search-20261116.1`。抖音运行进程仍为 0.4.1，未重启。
+- **状态**：已部署并启用；网页搜索、一周筛选、图文 / 视频详情及生产端到端小样本验收通过。完整六词定时轮次待观察。
 
-## 范围与隔离
+## 会话与出口
 
-小红书使用同一种系统 Chrome 与固定 NAS 出口，独立进程 `mediacrawler-browser-xhs`、profile `/var/lib/mediacrawler-browser/xhs/profile`、HTTP 回环 8994、CDP 回环 8995。抖音继续使用原 8992 / 8993 和 profile，不复制账号资料、不切换 IP、不共享暂停或预算。
+同一种系统 Chrome，固定 NAS；小红书独立 `mediacrawler-browser-xhs`、profile `/var/lib/mediacrawler-browser/xhs/profile`、HTTP 回环 8994、CDP 回环 8995。抖音继续使用 8992 / 8993 和原 profile，两平台不共享登录资料、暂停状态、预算或队列。
 
-复用外部应用协议阻断及启动自检。网页自行产生请求与签名，响应仅监听；人工登录及验证由用户完成。当前方案不承诺消除平台风控，出现拒绝或验证就暂停。
+网页自行产生请求与签名，只监听响应；不拦截请求、不切换 IP，不重新计算或重放签名。搜索、详情及登录检查统一用本专用会话；短链经同一 NAS。CLI、旧 SignSrv 和其它平台继续走原实现。登录 / 验证需人工完成；拒绝、验证或解析漂移会暂停自动任务，不自动恢复。复用外部协议阻断与启动自检，防止 Open xdg-open 阻塞。
 
-## TODO 与启用门槛
+## 网页协议
 
-- [ ] 原生专用 Chrome 人工登录与搜索基线。
-- [ ] 记录实际搜索 / 筛选协议和首屏响应，字段裁剪与解析回归。
-- [ ] 详情和登录探测使用同一浏览器会话，避免生产恢复后混用旧 Cookie / 快代理。
-- [ ] 单任务预算、去重、断连取消与暂停回归；保持问答不排队。
-- [ ] 服务端适配及 ECS 小红书独立调度；CLI 保持原实现。
-- [ ] 少量真实验证，成功后再移除生产禁用开关，不直接运行全轮或发送群卡。
+- 当前大屏首页实际输入为 `textarea#search-input-in-feeds`，搜索页为 `#search-input-ai`；小屏普通输入为 `#search-input`。隐藏输入不能视为可操作控件。
+- `/search_result_ai` 产生 `POST so.xiaohongshu.com/api/sns/web/v2/search/notes`，不只有旧 edith v1 接口。匹配关键词、page=1、page_size=20、sort、note_type 及筛选项。
+- 一周筛选为 `filter_note_time=["一周内"]`；首屏加筛选实测 4 次内容请求，含两次网页自动预取。返回首屏 20 条笔记；跳过 `hot_query`，未知类型报解析错误，业务层再按日期过滤。不主动翻页。一天 / 半年筛选有适配，尚未真机验收。
+- 卡片点击通常发 feed JSON；直接进入 `/explore/<id>` 可在 HTML 中带详情。两种都计预算，评论另计。正文来自页面 `noteDetailMap`，裁剪成原服务端格式，不输出账号 id、完整内部状态或签名头。
+- 页面先出现带 noteId 的占位卡。0.5.2 起等待有效发布时间与正文字段后解析，避免误报空正文成功；0.5.3 补上 SSR 详情文档计数。无正文但有图片属于有效图文。
+- 登录检查读取当前页面登录标记、可见登录 / 验证提示并确认 session cookie 存在，不额外发登录 API。它反映当前页面状态，下一条真实请求仍检查平台拒绝。
 
-## 部署与同步
+## 限流与调度
 
-按机配置 `/etc/mediacrawler-browser-xhs.env`（0600），独立 token；NAS 与桌面参数取 Ubuntu 已登录桌面，不在文档中写凭证。`DRY_RUN=1 bash deploy-ubuntu.sh browser-xhs` 比对后用 `bash deploy-ubuntu.sh browser-xhs`，只重启小红书 worker；共同代码须先跑抖音离线回归。不开机自启、不自动恢复暂停状态。
+独立预算 **12 次 / 10 分钟、40 次 / 日**（+08 日界）；搜索、自动预取、详情文档 / feed、评论、失败请求均计数，建议词等辅助请求单独记录。预算控制后续自动动作，不能撤回已发出的网页请求，也不阻断人工操作。
 
-运行数据、profile、私有样本不随代码同步；恢复 / 回退保留计数与登录资料。生产服务端和 ECS 必须另走各自批准部署脚本，部署前检查共享工作区与全部在途任务。网页协议、程序版本、文档版本及实际部署状态分别记录。
+初始搜索间隔 240 秒，目的是让每词约 4 次请求落在预算内，**不是测得小红书必须等待 4 分钟**。三个栏目合计 6 个关键词，每日 09:00 一轮，独立 FIFO 约 20 分钟发完，和抖音并行。问答搜索不排队；缓存仍可命中。worker 单动作最多 38 秒、单会话一次一个，动作间至少 25 秒；详情连续调用过快会明确返回 gap，未做详情批量排队。
+
+ECS 搜索与小红书详情的 HTTP 瞬断不自动重发。login / risk / rate / cooldown / disabled / gap 停止本批排队词，其它平台继续。发出时间和在途计数持久化；待执行函数只在内存，异常退出不保证补跑。
+
+## 配置、发布与回退
+
+| 位置 | 设置 |
+|---|---|
+| `/etc/mediacrawler-browser-xhs.env` | 独立 `BROWSER_WORKER_TOKEN`、`BROWSER_NAS_PROXY_URL` 与已登录桌面参数；0600 |
+| Python `.env` | `SOCIAL_XHS_SEARCH_BACKEND=browser`、`BROWSER_XHS_WORKER_TOKEN`、`SOCIAL_XHS_NAS_PROXY`；禁用列表仅移除 xhs |
+| ECS `.env` | `RM_XHS_BROWSER_SEARCH=true`；默认 / 模板 false |
+| ECS 状态 | `server/data/release-monitor/xhs-browser-pace.json`；部署排除 data，和抖音隔离 |
+
+先 `DRY_RUN=1` 比对，再用批准入口：SignSrv `bash deploy-ubuntu.sh browser-xhs` 只重启小红书；Python `bash deploy-ubuntu.sh social` 只发布社媒层；ECS `bash tools/deploy-ecs.sh backend-browser` 固定两个文件（socialApi / rednoteSearchQueue），不夹带未上线评审改动。共享 worker 先跑抖音离线回归，抖音下次重启才加载磁盘新版本。不升级依赖。
+
+部署前核查 PG 全平台下载 / 报告及 ECS 在途队列；22:00–03:30 不重启 ECS。Python `.env` 必须归服务用户 zhang 所有且 0600：本次 root 调用 dotenv 原子改写曾改变属主，启动检查失败；恢复属主后于 **20:27:24 +08** 启动成功。改环境文件后必须检查属主，不能只看权限位。ECS 于 **20:27:07 +08** 重启。
+
+备份只留原机器：Ubuntu `/data/mediacrawler/deploy-backups/xhs-browser-20261116/before-xhs.tgz` 为接入前 worker；同目录 `python-before-enable/` 为原环境文件和社媒代码；ECS `/var/backups/feishu-tool/xhs-browser-20261116/` 为原环境文件与替换代码。备份目录 0700，凭证不进仓库。
+
+回退优先恢复禁用列表的 xhs 项并关闭 ECS 小红书开关，经在途检查后按部署脚本重启；不要把风控中的会话切回旧 HTTP 客户端继续请求。保留 profile、预算、暂停及队列存档。恢复旧代码时避免覆盖其它会话的新改动。
+
+不开机自动恢复会话，worker 异常重启后暂停，需人工确认。只更新记录用 SignSrv / Python 的 `docs` 目标，不再次重启。
+
+## 验证记录
+
+- [x] 用户完成专用登录；离开后助手完成网页搜索与一周筛选，无验证要求。
+- [x] 私有样本离线解析：20 条带日期笔记，图文 API 与渲染状态裁剪结果一致。
+- [x] worker 自动搜索“智驾 OTA 更新”及一周筛选：20 条、4 次请求。
+- [x] Python 真实图文：111 字、1 图、有发布日期；视频：81 字、39 秒、有带音轨直链。未下载视频或生成完整报告。
+- [x] 离线：worker 52、Python 浏览器接入 18、原社媒 55、ECS 监控 / 同步排除 79、窄部署守卫 2 项通过。
+- [x] 生产 ECS → 隧道 → Python → 浏览器：“辅助驾驶 真实体验”6021ms 返回 20 条近一周内容，实际 4 次请求；紧接问答另词 21ms 返回 gap，未追加请求。详情 4084ms 返回 294 字、3 图、有日期、非缓存。PG 核对搜索 20 条 / 读取 1 条 sightings，无推送记录。
+- [ ] 完整六词定时轮次、持续多日及批量报告读取。
+
+原始样本仅存 Ubuntu `/var/lib/mediacrawler-browser/xhs/`，0600，不同步到开发机或仓库。0.5.0 基线监听漏计 4 次 v2 搜索，停进程后已补记：筛选两次用观察到的响应时间；先前两次用较晚的筛选时间保守记账，不能当成原始请求时间。0.5.2 的两次 SSR 详情也已补计。两次修正均在 state.json 留幂等迁移标记，没有清空历史预算。阶段失败保留记录，不当成成功或风控证据。
+
+收尾时小红书未暂停、队列为空；今日预算保留 22 / 40。抖音仍为 0.4.1、35 / 40、19:31:50 启动；旧 SignSrv 仍为 11-05 18:31:32 启动。深健康检查全部通过。未跑整轮、未发送测试群卡，现有每天 09:00 的六词监控已接入。

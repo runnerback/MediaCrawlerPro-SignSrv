@@ -1,6 +1,6 @@
 # CLAUDE.md（SignSrv 项目级指引）
 
-- **文档版本**: v1.9；更新时间：2026-11-16（小红书独立 Chrome 适配进行中；抖音线上仍为 0.4.1 / 240 秒，外部协议防护与原预算保留）
+- **文档版本**: v1.10；更新时间：2026-11-16（小红书独立 Chrome 0.5.3 已接入服务端；抖音运行进程仍为 0.4.1 / 240 秒，外部协议防护与预算保留）
 - **更新时间**: 2026-09-24（迁 Ubuntu 常驻：systemd 单元 `signsrv`，端口 **8991**——8989 在 Ubuntu 是 whisper-srv；`bash deploy-ubuntu.sh` 部署，uv 管理的 Python 3.12 建 `.venv`，`SIGN_TYPE=javascript` 不装 Playwright 浏览器；消费方 Ubuntu 本机 serve.py 用 `http://127.0.0.1:8991`，mac 的 main.py / serve.py 用 `http://zhang-legion-y9000p-irx9.local:8991`）
 
 本文件为 Claude Code 在本仓库工作时的指引。优先级低于 `~/.claude/CLAUDE.md` 全局规则，高于默认行为。
