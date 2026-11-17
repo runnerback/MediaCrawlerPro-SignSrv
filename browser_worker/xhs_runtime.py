@@ -50,7 +50,7 @@ class XhsSession(Session):
         except WorkerError as error:
             if error.kind in ("login", "risk", "parse"):
                 self.budget_error = error
-                self.pause(error.message)
+                self.pause(error.message, error.kind)
         except (Exception, asyncio.CancelledError):
             return  # 不记录可能带 token 的异常原文。
 
@@ -78,8 +78,8 @@ class XhsSession(Session):
             raise self.budget_error
 
     async def login_state(self):
-        if not self.context or not self.page or self.page.is_closed():
-            raise WorkerError("login", "请先打开小红书专用浏览器")
+        if not self.browser_alive():
+            raise WorkerError("session", "小红书专用 Chrome 已关闭或连接断开，请重新打开专用会话")
         if urlsplit(self.page.url).hostname != "www.xiaohongshu.com":
             raise WorkerError("parse", "小红书专用页面已离开支持的站点")
         state = await self.page.evaluate(LOGIN_STATE)
@@ -93,19 +93,6 @@ class XhsSession(Session):
         if not any(c["name"] == "web_session" and c["value"] for c in cookies):
             raise WorkerError("login", "小红书专用浏览器没有登录会话")
         return {"logged_in": True, "source": "rendered_page"}
-
-    async def health(self):
-        if self.state["paused"]:
-            raise WorkerError("login", "小红书专用会话暂停，需人工确认恢复")
-        if self.busy:
-            raise WorkerError("gap", "小红书浏览器正在执行任务")
-        return await self.login_state()
-
-    async def resume(self):
-        if self.busy:
-            raise WorkerError("gap", "小红书浏览器正在执行任务")
-        await self.login_state()
-        return await super().resume()
 
     async def visible_verification(self):
         if not self.context:
@@ -121,7 +108,10 @@ class XhsSession(Session):
         if self.page and not self.page.is_closed():
             self.state["diagnostic"]["page"] = await self.page.evaluate("""query=>({
                 ready:document.readyState, cards:document.querySelectorAll('section.note-item').length,
-                input_matches:[...document.querySelectorAll('input,textarea')].some(e=>e.value===query&&e.getBoundingClientRect().width>0)
+                input_matches:[...document.querySelectorAll('input,textarea')].some(e=>e.value===query&&e.getBoundingClientRect().width>0),
+                filters:[...document.querySelectorAll('.filter')].map(e=>({
+                    visible:e.getBoundingClientRect().width>0, ai:e.classList.contains('ai-chat-filter'),
+                    label_matches:e.textContent.trim()==='筛选'}))
             })""", query)
 
     async def capture(self, action, query, days, timeout_ms=30000):
@@ -143,6 +133,11 @@ class XhsSession(Session):
                 path.chmod(0o600)
             raise
 
+    def filter_trigger(self):
+        # 真实页面有 .filter 与 .filter.ai-chat-filter 两种结构；按可见入口文字唯一定位。
+        # 保留 strict 检查，重复 / 缺失 / 遮挡均报 UI 故障，不用 first() 掩盖歧义。
+        return self.page.locator('.filter:visible').filter(has_text=re.compile(r"^筛选$"))
+
     async def perform_search(self, req):
         await self.login_state()
         if urlsplit(self.page.url).path != "/explore":
@@ -161,7 +156,7 @@ class XhsSession(Session):
             self.check_budget(required=2)
             self.phase("open_filter")
             await self.page.mouse.move(0, 0)
-            await self.page.locator('.filter.ai-chat-filter').hover(timeout=5000)
+            await self.filter_trigger().hover(timeout=5000)
             option = self.page.locator('.tags:not([aria-hidden="true"])').filter(has_text=re.compile("^" + re.escape(xhs.FILTER_LABELS[req.publish_days]) + "$"))
             self.phase("select_filter")
             result = await self.capture(lambda: option.click(delay=100, timeout=5000), req.query, req.publish_days)

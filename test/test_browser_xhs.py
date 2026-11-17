@@ -6,7 +6,7 @@ import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import Mock, AsyncMock
 
 from browser_worker import xhs
 from browser_worker.models import ReadRequest, SearchRequest, WorkerError
@@ -106,6 +106,10 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.s.page = AsyncMock()
         self.s.page.is_closed = lambda: False
         self.s.page.url = "https://www.xiaohongshu.com/explore"
+        self.s.browser = Mock()
+        self.s.browser.is_connected.return_value = True
+        self.s.native_process = Mock()
+        self.s.native_process.poll.return_value = None
         self.s.context = AsyncMock()
         self.s.context.pages = []
         self.s.context.cookies.return_value = [{"name": "web_session", "value": "synthetic"}]
@@ -126,7 +130,7 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.s.perform_read = AsyncMock()
         with self.assertRaises(WorkerError) as e:
             await self.s.read(ReadRequest(platform="xhs", request_id="offline-read-01", note_id=NOTE_ID))
-        self.assertEqual(e.exception.kind, "rate")
+        self.assertEqual(e.exception.kind, "quota")
         self.s.perform_read.assert_not_awaited()
 
     async def test_prefetch_verification_pauses_and_discards_success(self):

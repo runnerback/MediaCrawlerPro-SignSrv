@@ -55,7 +55,7 @@ class Handler(tornado.web.RequestHandler):
             elif action == "read":
                 req = validate(ReadRequest)
                 coro = session.read(req)
-            elif action == "session/health" and session.platform == "xhs":
+            elif action == "session/health":
                 validate(SessionRequest)
                 coro = session.health()
             elif action == "session/observe":
@@ -77,7 +77,7 @@ class Handler(tornado.web.RequestHandler):
             raise
         except Exception:
             # Playwright 的异常经常包含完整 URL / 请求参数，不记录原文。
-            session.pause("浏览器运行异常，请人工检查")
+            session.pause("浏览器运行异常，请人工检查", "network")
             self.set_status(503)
             self.write({"ok": False, "kind": "network", "error": "浏览器运行异常"})
 

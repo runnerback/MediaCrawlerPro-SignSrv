@@ -19,7 +19,7 @@ class Session:
     cookie_origin = "https://www.douyin.com"
     session_cookie_names = ("sessionid", "sessionid_ss")
 
-    def __init__(self, root: Path, *, nas_proxy, daily_limit=40, window_limit=12):
+    def __init__(self, root: Path, *, nas_proxy, daily_limit=None, window_limit=None):
         self.nas_proxy = validate_nas_proxy(nas_proxy)
         self.root = root
         root.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -32,9 +32,13 @@ class Session:
             raise
         self.file = root / "state.json"
         self.state = json.loads(self.file.read_text()) if self.file.exists() else {"hits": [], "requests": []}
-        self.state.update(paused=True, reason="进程启动，等待人工登录确认")
+        if self.state.get("paused"):
+            self.state.setdefault("reason_kind", "session")
+        else:
+            self.state.update(paused=True, reason_kind="session", reason="进程启动，等待专用浏览器会话确认")
         self.save()
-        self.daily_limit, self.window_limit = daily_limit, window_limit
+        self.daily_limit = daily_limit if daily_limit is not None else (80 if self.platform == "dy" else 40)
+        self.window_limit = window_limit if window_limit is not None else (24 if self.platform == "dy" else 12)
         self.context = self.page = self.playwright = None
         self.browser = self.native_process = None
         self.busy = False
@@ -48,21 +52,55 @@ class Session:
         os.chmod(temp, 0o600)
         temp.replace(self.file)
 
-    def pause(self, reason):
-        self.state.update(paused=True, reason=reason)
+    def pause(self, reason, kind="session"):
+        self.state.update(paused=True, reason=reason, reason_kind=kind)
         self.save()
 
+    def browser_alive(self):
+        return bool(self.browser and self.browser.is_connected() and self.context
+                    and self.page and not self.page.is_closed()
+                    and self.native_process and self.native_process.poll() is None)
+
+    def check_paused(self, required=0):
+        if not self.state["paused"]:
+            return
+        kind = self.state.get("reason_kind", "session")
+        if kind in ("rate", "quota"):
+            # 本地预算是有期限的等待；不要求重新登录，不清空请求记录。
+            self.check_budget(required)
+            self.state.update(paused=False, reason_kind="", reason="本地预算窗口已恢复")
+            self.save()
+            return
+        raise WorkerError(kind, self.state["reason"])
+
+    async def login_state(self):
+        if not self.browser_alive():
+            raise WorkerError("session", "专用 Chrome 已关闭或连接断开，请重新打开专用会话")
+        if await self.visible_verification():
+            raise WorkerError("risk", "专用浏览器出现验证界面，请人工处理")
+        cookies = await self.context.cookies(self.cookie_origin)
+        if not any(c["name"] in self.session_cookie_names and c["value"] for c in cookies):
+            raise WorkerError("login", "专用浏览器没有登录会话，请在专用窗口登录")
+        return {"logged_in": True, "source": "dedicated_browser_session"}
+
+    async def health(self):
+        self.check_paused()
+        if self.busy:
+            raise WorkerError("gap", "专用浏览器正在执行任务")
+        return await self.login_state()
+
     def status(self):
-        return {"version": VERSION, "platform": self.platform, "browser_open": self.context is not None,
+        return {"version": VERSION, "platform": self.platform, "browser_open": self.browser_alive(),
                 "browser_mode": "native_cdp", "request_interception": False,
                 "external_protocol_guard": "verified" if self.protocol_guard_verified else "not_verified",
                 "native_running": self.native_process is not None and self.native_process.poll() is None,
                 "manual_search_blocked": False,
-                "paused": self.state["paused"], "reason": self.state["reason"], "busy": self.busy,
+                "paused": self.state["paused"], "reason": self.state["reason"], "reason_kind": self.state.get("reason_kind", "session"), "busy": self.busy,
                 "network": {"mode": "nas", "proxy_server": self.nas_proxy},
                 "requests_today": self.today_count(), "daily_limit": self.daily_limit,
                 "aux_requests_last_24h": len(self.state.get("aux_hits", [])),
                 "window_limit": self.window_limit, "window_seconds": 600,
+                "requests_window": sum(t > time.time() - 600 for t in self.state["hits"]),
                 "diagnostic": self.state.get("diagnostic", {})}
 
     def phase(self, name):
@@ -102,8 +140,12 @@ class Session:
     def check_budget(self, required=1):
         now = time.time()
         self.state["hits"] = [t for t in self.state["hits"] if t > now - 86400]
-        if self.today_count() + required > self.daily_limit or sum(t > now - 600 for t in self.state["hits"]) + required > self.window_limit:
-            raise WorkerError("rate", "浏览器搜索请求预算已用完")
+        daily = self.today_count()
+        window = sum(t > now - 600 for t in self.state["hits"])
+        if daily + required > self.daily_limit:
+            raise WorkerError("quota", f"专用浏览器本地日预算不足（已用 {daily}/{self.daily_limit}，本次预留 {required}），次日额度恢复后再执行")
+        if window + required > self.window_limit:
+            raise WorkerError("rate", f"专用浏览器本地滚动预算不足（10 分钟已用 {window}/{self.window_limit}，本次预留 {required}），等待窗口释放后再执行")
 
     def request_seen(self, request):
         """被动记账，不 abort / route，不改变缓存或 Service Worker。
@@ -126,7 +168,7 @@ class Session:
                 self.check_budget(required=0)
             except WorkerError as e:
                 self.budget_error = e
-                self.pause("浏览器实际搜索量超过预算，停止后续自动任务；人工窗口仍可使用")
+                self.pause(e.message, e.kind)
             self.save()
 
     async def close_browser(self):
@@ -196,8 +238,8 @@ class Session:
             raise WorkerError("gap", "浏览器有在途任务")
         self.busy = True
         try:
-            self.pause("等待人工登录或验证，并确认恢复")
-            if self.context and self.page and not self.page.is_closed():
+            self.pause("等待专用浏览器会话确认")
+            if self.browser_alive():
                 return {**self.status(), "busy": False}
             self.state["diagnostic"] = {"phase": "opening"}
             if self.native_process is None or self.native_process.poll() is not None:
@@ -236,13 +278,8 @@ class Session:
     async def resume(self):
         if self.busy:
             raise WorkerError("gap", "浏览器有在途任务")
-        if not self.context or not self.page or self.page.is_closed():
-            raise WorkerError("login", "请先打开专用浏览器")
-        # 这里只验证会话存在；cookie 存在不是登录有效的证明，真实搜索仍检查拒绝响应。
-        cookies = await self.context.cookies(self.cookie_origin)
-        if not any(c["name"] in self.session_cookie_names and c["value"] for c in cookies):
-            raise WorkerError("login", "专用浏览器还没有登录会话")
-        self.state.update(paused=False, reason="人工确认已完成；待真实请求验证")
+        await self.login_state()
+        self.state.update(paused=False, reason_kind="", reason="会话已确认；待真实请求验证")
         self.save()
         return self.status()
 
@@ -296,7 +333,7 @@ class Session:
             self.phase("manual_complete")
             return result
         except WorkerError as e:
-            self.pause(e.message)
+            self.pause(e.message, e.kind)
             raise
         except asyncio.CancelledError:
             self.pause("人工观察已取消；浏览器仍可正常人工使用")
@@ -329,19 +366,18 @@ class Session:
         return result
 
     async def search(self, req):
-        result = await self.run_action(req, lambda: self.perform_search(req), reserve=4 if req.publish_days else 2)
+        result = await self.run_action(req, lambda: self.perform_search(req), reserve=(6 if self.platform == "dy" else 4) if req.publish_days else 2)
         result["data"] = result["data"][:req.limit]
         return result
 
     async def run_action(self, req, action, *, reserve):
         if self.busy:
             raise WorkerError("gap", "浏览器正在执行任务")
-        if self.state["paused"]:
-            raise WorkerError("login", "浏览器会话已暂停，需要人工确认恢复")
-        if not self.context or not self.page or self.page.is_closed():
-            self.pause("浏览器会话已关闭，请重新准备会话")
-            raise WorkerError("login", "浏览器会话已关闭，请重新准备会话")
-        # 原生页面实测每屏会预取一页：首屏预留 2 次，有筛选时预留 4 次。
+        self.check_paused(required=reserve)
+        if not self.browser_alive():
+            self.pause("专用 Chrome 已关闭或连接断开，请重新打开专用会话", "session")
+            raise WorkerError("session", self.state["reason"])
+        # 原生页面实测每屏会预取一页：首屏预留 2 次；筛选小红书预留 4 次，抖音加额外余量预留 6 次。
         # 这是动作前的保守检查；实际请求仍由 request_seen 被动逐条记账。
         self.check_budget(required=reserve)
         now = time.time()
@@ -365,7 +401,7 @@ class Session:
                 return result
         except WorkerError as e:
             if e.kind in ("risk", "login", "parse"):
-                self.pause(e.message)
+                self.pause(e.message, e.kind)
             raise
         except asyncio.CancelledError:
             self.pause("调用方取消或断开，任务已停止")
@@ -383,8 +419,8 @@ class Session:
             except Exception:
                 self.state["diagnostic"]["page_inspection"] = "unavailable"
             error = (WorkerError("risk", "专用浏览器出现验证界面，请人工处理") if verification else
-                     self.budget_error or WorkerError("network", f"浏览器操作失败（{phase}），请检查会话"))
-            self.pause(error.message)
+                     self.budget_error or WorkerError("ui" if phase in ("open_filter", "select_filter", "submit_search") else "network", f"专用浏览器操作失败（{phase}，{type(e).__name__}），请检查页面控件或遮挡"))
+            self.pause(error.message, error.kind)
             # 只暂停自动任务，保留页面供人工观察；断连取消自动任务仍关闭专用浏览器。
             raise error from e
         finally:

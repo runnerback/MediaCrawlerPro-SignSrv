@@ -108,6 +108,9 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
     def ready(self):
         self.s.context = AsyncMock()
         self.s.browser = AsyncMock()
+        self.s.browser.is_connected = lambda: True
+        self.s.native_process = Mock()
+        self.s.native_process.poll.return_value = None
         self.s.page = AsyncMock()
         self.s.page.is_closed = lambda: False
         self.s.page.url = "https://www.douyin.com/jingxuan"
@@ -133,7 +136,7 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
     async def test_no_login_no_search(self):
         with self.assertRaises(WorkerError) as e:
             await self.s.search(self.request())
-        self.assertEqual(e.exception.kind, "login")
+        self.assertEqual(e.exception.kind, "session")
 
     async def test_nas_config_required(self):
         for value in ["", "direct://", "http://user:password@localhost:1234"]:
@@ -162,15 +165,15 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.s.capture = AsyncMock()
         with self.assertRaises(WorkerError) as e:
             await self.s.search(self.request(publish_days=7))
-        self.assertEqual(e.exception.kind, "rate")
+        self.assertEqual(e.exception.kind, "quota")
         self.s.page.goto.assert_not_awaited()
         self.s.capture.assert_not_called()
 
     async def test_prefetch_uses_budget_before_filter(self):
         self.ready()
-        self.s.window_limit = 4
+        self.s.window_limit = 6
         async def first_screen(*args):
-            self.record(); self.record(offset=10); self.record(offset=20)
+            self.record(); self.record(offset=10); self.record(offset=20); self.record(offset=30); self.record(offset=40)
             return {"data": [row()]}
         self.s.capture = AsyncMock(side_effect=first_screen)
         with self.assertRaises(WorkerError) as e:
