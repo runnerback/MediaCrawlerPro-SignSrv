@@ -20,9 +20,10 @@ if [[ "${1:-}" == "docs" ]]; then
 fi
 
 # 独立浏览器服务仅同步自己的代码，不触碰 signsrv 进程、依赖或 .env。
-if [[ "${1:-}" == "browser-worker" || "${1:-}" == "browser-xhs" || "${1:-}" == "browser-manual" || "${1:-}" == "browser-observe" ]]; then
+if [[ "${1:-}" == "browser-worker" || "${1:-}" == "browser-xhs" || "${1:-}" == "browser-quora" || "${1:-}" == "browser-manual" || "${1:-}" == "browser-observe" ]]; then
   UNIT=mediacrawler-browser
   [[ "$1" == "browser-xhs" ]] && UNIT=mediacrawler-browser-xhs
+  [[ "$1" == "browser-quora" ]] && UNIT=mediacrawler-browser-quora
   if [[ "${DRY_RUN:-0}" == "1" ]]; then
     rsync -azcn --delete --itemize-changes --exclude=__pycache__ "${ROOT}/browser_worker/" "${UB}:${DIR}/browser_worker/"
     rsync -azcn --itemize-changes "${ROOT}/deploy/ubuntu/${UNIT}.service" "${UB}:${DIR}/deploy/ubuntu/"
@@ -70,7 +71,7 @@ systemctl is-active "$UNIT"
 BROWSER
   exit 0
 fi
-[[ $# -eq 0 ]] || { echo '用法: bash deploy-ubuntu.sh [browser-worker|browser-xhs|browser-manual|browser-observe|docs]'; exit 2; }
+[[ $# -eq 0 ]] || { echo '用法: bash deploy-ubuntu.sh [browser-worker|browser-xhs|browser-quora|browser-manual|browser-observe|docs]'; exit 2; }
 
 echo "==> rsync → ${UB}:${DIR}（排除 venv / .venv / .env / __pycache__ / logs / dump.rdb）"
 ssh "${UB}" "mkdir -p ${DIR}"

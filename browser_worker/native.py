@@ -16,6 +16,7 @@ CDP_URL = f"http://127.0.0.1:{CDP_PORT}"
 PLATFORMS = {
     "dy": (8993, "https://www.douyin.com/jingxuan"),
     "xhs": (8995, "https://www.xiaohongshu.com/explore"),
+    "quora": (8997, "https://www.quora.com/"),
 }
 
 

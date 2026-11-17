@@ -11,7 +11,7 @@ import tornado.httpserver
 import tornado.web
 from pydantic import ValidationError
 
-from .models import ObserveRequest, ReadRequest, DyReadRequest, HealthRequest, CostRequest, FaultRequest, ResumeRequest, SearchRequest, SessionRequest, WorkerError
+from .models import ObserveRequest, ReadRequest, DyReadRequest, QuoraReadRequest, HealthRequest, CostRequest, FaultRequest, ResumeRequest, SearchRequest, SessionRequest, WorkerError
 from .runtime import Session
 
 
@@ -53,7 +53,7 @@ class Handler(tornado.web.RequestHandler):
                 req = validate(SearchRequest)
                 coro = session.search(req)
             elif action == "read":
-                req = validate(ReadRequest if session.platform == "xhs" else DyReadRequest)
+                req = validate({"xhs": ReadRequest, "dy": DyReadRequest, "quora": QuoraReadRequest}[session.platform])
                 coro = session.read(req)
             elif action == "session/health":
                 req = validate(HealthRequest)
@@ -96,16 +96,19 @@ async def main():
     if len(token) < 32:
         raise RuntimeError("BROWSER_WORKER_TOKEN 至少 32 位")
     platform = os.environ.get("BROWSER_WORKER_PLATFORM", "dy")
-    if platform not in ("dy", "xhs"):
-        raise RuntimeError("BROWSER_WORKER_PLATFORM 只能为 dy 或 xhs")
+    if platform not in ("dy", "xhs", "quora"):
+        raise RuntimeError("BROWSER_WORKER_PLATFORM 只能为 dy、xhs 或 quora")
     cls = Session
     if platform == "xhs":
         from .xhs_runtime import XhsSession
         cls = XhsSession
+    elif platform == "quora":
+        from .quora_runtime import QuoraSession
+        cls = QuoraSession
     session = cls(Path(os.environ.get("BROWSER_WORKER_DATA", f"/var/lib/mediacrawler-browser/{platform}")),
                   nas_proxy=os.environ.get("BROWSER_NAS_PROXY_URL", ""))
     server = tornado.httpserver.HTTPServer(application(session, token), max_body_size=16 * 1024)
-    server.listen(int(os.environ.get("BROWSER_WORKER_PORT", "8994" if platform == "xhs" else "8992")), address="127.0.0.1")
+    server.listen(int(os.environ.get("BROWSER_WORKER_PORT", {"dy": "8992", "xhs": "8994", "quora": "8996"}[platform])), address="127.0.0.1")
     stop = asyncio.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
         asyncio.get_running_loop().add_signal_handler(sig, stop.set)

@@ -23,7 +23,7 @@ def validate_nas_proxy(value: str) -> str:
 
 
 class SessionRequest(StrictModel):
-    platform: Literal["dy", "xhs"] = "dy"
+    platform: Literal["dy", "xhs", "quora"] = "dy"
 
 
 class ResumeRequest(SessionRequest):
@@ -78,3 +78,19 @@ class ReadRequest(StrictModel):
     request_id: str = Field(min_length=8, max_length=80, pattern=r"^[a-zA-Z0-9_-]+$")
     note_id: str = Field(pattern=r"^[a-f0-9]{24}$")
     xsec_token: str = Field(default="", max_length=2048)
+
+
+class QuoraReadRequest(SessionRequest):
+    platform: Literal["quora"] = "quora"
+    request_id: str = Field(min_length=8, max_length=80, pattern=r"^[a-zA-Z0-9_-]+$")
+    url: str = Field(min_length=20, max_length=1000)
+    wait: bool = False
+
+    @field_validator("url")
+    @classmethod
+    def content_url(cls, value):
+        from .quora import canonical_url
+        try:
+            return canonical_url(value)
+        except WorkerError as error:
+            raise ValueError(error.message) from None

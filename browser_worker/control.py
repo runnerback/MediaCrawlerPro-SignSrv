@@ -13,10 +13,12 @@ async def main():
     parser.add_argument("action", choices=["status", "open", "resume", "probe", "observe"])
     parser.add_argument("--query", default="智驾 发布会")
     parser.add_argument("--days", type=int, choices=[0, 1, 7, 180], default=7)
-    parser.add_argument("--platform", choices=["dy", "xhs"], default=os.getenv("BROWSER_WORKER_PLATFORM", "dy"))
+    parser.add_argument("--platform", choices=["dy", "xhs", "quora"], default=os.getenv("BROWSER_WORKER_PLATFORM", "dy"))
     args = parser.parse_args()
     token = os.environ["BROWSER_WORKER_TOKEN"]
-    port = 8994 if args.platform == "xhs" else 8992
+    if args.platform == "quora" and args.action == "observe":
+        parser.error("Quora 使用网页 SSR，不支持旧响应观察模式")
+    port = {"dy": 8992, "xhs": 8994, "quora": 8996}[args.platform]
     base = f"http://127.0.0.1:{port}/browser/v1"
     async with httpx.AsyncClient(timeout=65 if args.action == "observe" else 45, trust_env=False) as c:
         headers = {"Authorization": f"Bearer {token}"}
@@ -40,7 +42,7 @@ async def main():
         if args.action in ("probe", "observe") and result.get("ok"):
             out = result["result"]
             # 探针只显示数量与协议版本，不将内容 / 身份信息写进终端日志。
-            result = {"ok": True, "count": len(out["data"]), "frames": out["frames"],
+            result = {"ok": True, "count": len(out["data"]), "frames": out.get("frames"),
                       "adapter_version": out["adapter_version"], "has_more": out["has_more"]}
         print(json.dumps(result, ensure_ascii=False))
 
