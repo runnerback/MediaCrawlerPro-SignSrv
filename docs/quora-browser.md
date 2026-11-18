@@ -1,12 +1,12 @@
 # Quora 浏览器与资讯流水线
 
 - 文档版本：v1.3；更新时间：2026-11-18。
-- 生产：worker 0.9.0，协议仍为 `/browser/v1`；Python 指引 v2.38，ECS v3.777。待发布：worker 0.9.1、Python 指引 v2.39、ECS v3.778。
-- 发布状态：Ubuntu、Bridge、ECS 后端与客户端已部署；三平台 worker 为 0.9.0。任务按需启动、原登录保留及真实冷启动检索通过，见 [生命周期记录](browser-lifecycle.md)。生产模型报告与完整定时轮次仍待验收。开发清单见 [工作区接入清单](../../docs/quora-integration.md)。
+- 生产：worker 0.9.1，协议仍为 `/browser/v1`；Python 指引 v2.39、ECS v3.778，2026-11-18 已部署。
+- 发布状态：Ubuntu、Bridge、ECS 后端与客户端已部署；三平台 worker 为 0.9.1。0.9.0 已验收任务按需启动、原登录保留及真实冷启动检索通过，见 [生命周期记录](browser-lifecycle.md)。生产模型报告与完整定时轮次仍待验收。开发清单见 [工作区接入清单](../../docs/quora-integration.md)。
 
 ## 已选方案与范围
 
-**待部署的摘录扩展**：Quora 搜索摘要由 120 扩至 600 字符，配套 Python `social/base.py` 同步上限；用于 ECS 全量分批相关性评分，仍标 `body_complete=false`，不能作为完整正文生成报告。worker Quora 17 项、Python Quora 12 项及旧社媒 55 项离线验证通过。只增摘要长度，不增加搜索次数、翻页、重试或改变平台预算／暂停。
+**已部署的摘录扩展**：Quora 搜索摘要由 120 扩至 600 字符，配套 Python `social/base.py` 同步上限；用于 ECS 全量分批相关性评分，仍标 `body_complete=false`，不能作为完整正文生成报告。worker Quora 17 项、Python Quora 12 项及旧社媒 55 项离线验证通过。只增摘要长度，不增加搜索次数、翻页、重试或改变平台预算／暂停。11 月 18 日发布后核实 Quora 仍为 risk 暂停，已用 24 次保留；未向平台发起搜索验证。发布前代码和状态在 `/home/zhang/.local/state/mediacrawler-screening-deploy-20261118/`，ECS 备份在 `/root/deploy-backups/monitor-screening-20261118/`。
 
 固定 NAS → 独立系统 Chrome → 网页自身 SSR 数据。原生搜索和详情已通过小样，不引入 Serper，不重放 Quora 内部 GraphQL、不增加签名算法，也不接 CookieBridge。用户已在 Quora 专用 profile 完成首次启动及登录。CLI 不变。
 
