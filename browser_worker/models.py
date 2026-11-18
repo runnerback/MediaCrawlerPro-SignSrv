@@ -72,6 +72,13 @@ class ObserveRequest(SearchRequest):
     confirmed: Literal[True]
 
 
+class QuoraDiagnoseRequest(SearchRequest):
+    platform: Literal["quora"] = "quora"
+    confirmed: Literal[True]
+    publish_days: Literal[7] = 7
+    limit: Literal[5] = 5
+
+
 class ReadRequest(StrictModel):
     platform: Literal["xhs"]
     wait: bool = False  # 报告制备可等浏览器空闲及动作间隔；问答不等。

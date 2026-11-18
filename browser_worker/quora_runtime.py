@@ -8,6 +8,7 @@ from urllib.parse import urlencode, urlsplit, parse_qs
 from . import quora
 from .models import WorkerError
 from .runtime import Session
+from .quora_recovery import QuoraRecovery, POLICY_VERSION
 
 PAGE_STATE = """() => ({
     logged_in: window.ansFrontendGlobals?.settings?.isLoggedIn,
@@ -17,24 +18,64 @@ PAGE_STATE = """() => ({
 })"""
 
 
-class QuoraSession(Session):
+class QuoraSession(QuoraRecovery, Session):
     platform = "quora"
     cookie_origin = "https://www.quora.com"
 
     def __init__(self, *args, **kwargs):
+        self.diagnostic_active = False
+        self.recovery_proof = None
+        self.fatal_generation = 0
         # 初始运行容量，不宣称平台安全阈值；按实际内容文档和 GraphQL 请求记账。
         kwargs.setdefault("daily_limit", 100)
         kwargs.setdefault("window_limit", 60)
         super().__init__(*args, **kwargs)
         self.read_lock = asyncio.Lock()
         self.read_queued = 0
+        # 只纠正旧辅助请求告警文案，不清除旧暂停或产生诊断通过证据。
+        last = (self.state.get("quora_refusals") or [{}])[-1]
+        if self.state.get("paused") and "AskQuestionStepQuery" in self.state.get("reason", "") and self.is_auxiliary_challenge(last):
+            self.state["reason"] = self.refusal_message(last)
+            self.state["quora_fault"] = {"source": "auxiliary", "reason": self.state["reason"]}
+            self.save()
+
+    def pause(self, reason, kind="session", operation=None):
+        if kind not in ("rate", "quota"):
+            self.fatal_generation += 1
+            self.recovery_proof = None
+            self.state.pop("quora_auxiliary_policy", None)
+            if self.state.get("quora_fault", {}).get("reason") != reason:
+                self.state.pop("quora_fault", None)
+        return super().pause(reason, kind, operation)
+
+    def operation_status(self, operation):
+        result = super().operation_status(operation)
+        fault = self.state.get("quora_fault", {})
+        if self.state.get("paused") and fault.get("reason") == self.state.get("reason"):
+            result["fault_source"] = fault["source"]
+        return result
 
     def status(self):
         result = super().status()
         result["capabilities"] = {"browser_read": True, "browser_search": True, "pagination": False}
         result["queued_reads"] = self.read_queued
         result["recent_refusals"] = self.state.get("quora_refusals", [])
+        result.update(self.recovery_status())
         return result
+
+    @staticmethod
+    def is_auxiliary_challenge(record):
+        # 只允许已知的提问向导请求；搜索建议、自动登录及未知接口均不在例外内。
+        return (record.get("path") == "/graphql/gql_para_POST" and record.get("query_name") == "AskQuestionStepQuery"
+                and record.get("status") == 403 and record.get("cf_challenge") is True)
+
+    @classmethod
+    def refusal_message(cls, record):
+        identity = f"HTTP {record['status']}；{record['query_name']}"
+        if cls.is_auxiliary_challenge(record):
+            return f"Quora 后台辅助请求受到挑战（{identity}）；页面可能没有验证入口，需诊断搜索与正文后确认恢复"
+        detail = "请求收到挑战响应，页面可能没有验证入口" if record["cf_challenge"] else "平台请求频率限制" if record["status"] == 429 else "登录请求被拒绝" if record["kind"] == "login" else "尚未确认验证码或拒绝原因"
+        return f"Quora 请求被拒绝（{identity}）；{detail}"
 
     @staticmethod
     def _request_type(request):
@@ -87,9 +128,19 @@ class QuoraSession(Session):
                           "query_name": name, "operation": operation, "category": category,
                           "active": self.active, "cf_challenge": challenged, "kind": kind}
                 self.state["quora_refusals"] = (self.state.get("quora_refusals", []) + [record])[-10:]
-                detail = "平台明确要求验证" if challenged else "平台请求频率限制" if response.status == 429 else "登录请求被拒绝" if kind == "login" else "尚未确认验证码或拒绝原因"
-                self.budget_error = WorkerError(kind, f"Quora 请求被拒绝（HTTP {response.status}；{name}）；{detail}")
+                policy = self.state.get("quora_auxiliary_policy", {})
+                auxiliary = self.is_auxiliary_challenge(record)
+                approved = policy.get("version") == POLICY_VERSION and name in policy.get("query_names", [])
+                if auxiliary and (self.diagnostic_active or self.recovery_proof_valid() or approved):
+                    record["enforcement"] = "diagnostic" if self.diagnostic_active else "observe_only"
+                    self.state["quora_auxiliary_warning"] = dict(record)
+                    self.save()
+                    return
+                record["enforcement"] = "session_stop"
+                self.budget_error = WorkerError(kind, self.refusal_message(record))
                 self.pause(self.budget_error.message, kind)
+                self.state["quora_fault"] = {"source": "auxiliary" if auxiliary else "core_or_unknown", "reason": self.budget_error.message}
+                self.save()
 
     async def visible_verification(self):
         if not self.context:

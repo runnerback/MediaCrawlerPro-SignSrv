@@ -1,6 +1,6 @@
 # CLAUDE.md（SignSrv 项目级指引）
 
-- **文档版本**: v1.21；更新时间：2026-11-18（0.9.1 搜索摘录扩展已部署；三平台按需浏览器、预算和原故障暂停保留）
+- **文档版本**: v1.22；更新时间：2026-11-18（生产 0.9.2；Quora 一次性诊断、辅助请求隔离及恢复验收通过）
 - **更新时间**: 2026-09-24（迁 Ubuntu 常驻：systemd 单元 `signsrv`，端口 **8991**——8989 在 Ubuntu 是 whisper-srv；`bash deploy-ubuntu.sh` 部署，uv 管理的 Python 3.12 建 `.venv`，`SIGN_TYPE=javascript` 不装 Playwright 浏览器；消费方 Ubuntu 本机 serve.py 用 `http://127.0.0.1:8991`，mac 的 main.py / serve.py 用 `http://zhang-legion-y9000p-irx9.local:8991`）
 
 本文件为 Claude Code 在本仓库工作时的指引。优先级低于 `~/.claude/CLAUDE.md` 全局规则，高于默认行为。
@@ -46,7 +46,7 @@ curl -X POST http://127.0.0.1:8989/signsrv/v1/bilibili/sign \
 | `docs/browser-worker.md` | 专用浏览器执行服务、TODO、验证状态、同步与部署 |
 | `docs/xhs-browser.md` | 小红书独立会话、人工基线、适配及生产启用记录 |
 | `docs/browser-operation-framework.md` | 0.7.0 操作故障隔离、健康与预算口径、部署验收；抖音详情候选仍关闭 |
-| `docs/quora-browser.md` | 0.8.1 Quora 独立 Chrome、原生搜索与回答／文章、403 分类、预算及部署验收 |
+| `docs/quora-browser.md` | 0.9.2 Quora 独立 Chrome、搜索／正文诊断恢复、辅助挑战隔离、预算及部署验收 |
 
 ## 五、工作流偏好
 

@@ -1,12 +1,28 @@
 # Quora 浏览器与资讯流水线
 
-- 文档版本：v1.3；更新时间：2026-11-18。
-- 生产：worker 0.9.1，协议仍为 `/browser/v1`；Python 指引 v2.39、ECS v3.778，2026-11-18 已部署。
-- 发布状态：Ubuntu、Bridge、ECS 后端与客户端已部署；三平台 worker 为 0.9.1。0.9.0 已验收任务按需启动、原登录保留及真实冷启动检索通过，见 [生命周期记录](browser-lifecycle.md)。生产模型报告与完整定时轮次仍待验收。开发清单见 [工作区接入清单](../../docs/quora-integration.md)。
+- 文档版本：v1.4；更新时间：2026-11-18。
+- 生产：worker 0.9.2，协议仍为 `/browser/v1`；Python 指引 v2.40、ECS v3.779，2026-11-18 已部署。
+- 发布状态：Ubuntu、Bridge、ECS 后端与客户端已部署；三平台 worker 为 0.9.2，本次无需修改 Bridge／前端。Quora 诊断通过并已恢复，ECS 搜索和非缓存正文读取通过；0.9.0 按需启动见 [生命周期记录](browser-lifecycle.md)。生产模型报告与完整定时轮次仍待验收。开发清单见 [工作区接入清单](../../docs/quora-integration.md)。
+
+## 恢复诊断与辅助请求隔离（0.9.2，已部署）
+
+`POST /browser/v1/session/diagnose` 仅接受 Quora、运维 token、confirmed=true、唯一 request_id 及关键词；固定近一周／5 条，不能传任意 URL 或脚本。CLI 为 `python -m browser_worker.control diagnose --platform quora --query 'Tesla FSD'`（在已配置 worker token 的运维环境执行）。自动任务不得调用。
+
+全程保留暂停和 busy，固定 NAS／原 profile，先检查预算，最多一次原生搜索及第一条结果详情；冷启动仍检查登录与可见验证。搜索命中、正文身份一致且完整才通过，每步等待 3 秒观察后续响应。总时限 150 秒，CLI 等 180 秒，不自动重试；失败、断连、取消都保留暂停，所有实际请求继续记账。诊断只存数量、状态和请求类别，不存正文、URL 参数或凭证。
+
+通过后仍需显式 `session/resume`，同一进程内的证明 5 分钟有效。只登录成功、重启后读取旧通过记录、只恢复某个操作都不能解除会话暂停；新的核心故障立即撤销证明。通过并恢复后，仅 `/graphql/gql_para_POST` 的 `AskQuestionStepQuery` + HTTP 403 + cf-mitigated: challenge 可作辅助警告；搜索建议、自动登录、未知查询、401、429、主页面及可见验证继续保护会话。辅助警告经 Python 健康透传，由 ECS 单独警告并去重，不再误称整个平台被跳过。
+
+旧暂停只迁移准确文案，不自动恢复。配套 Python 指引 v2.40、ECS v3.779；worker 恢复 16 项、浏览器回归 94 项、Python 26 项、告警 16 项，共 152 项离线通过。
+
+2026-11-18 10:52 +08 完成三 worker、Python `social`、ECS `backend-browser` 发布；后者 dry-run 仅 watchdog 变化。发布前报告、PPT、同步、浏览器队列均空，无需 FORCE 或中断报告。Ubuntu 代码与旧状态备份在 `/home/zhang/.local/state/quora-recovery-deploy-20261118/`，ECS 在 `/root/deploy-backups/quora-recovery-20261118/`；不覆盖登录资料或预算。
+
+真实诊断保持暂停执行一次 `Tesla FSD` 近一周搜索，返回 5 条；第一条回答完整读取 540 字符，身份一致，无可见验证或新拒绝。含冷启动和动作等待共 53.78 秒，随后显式恢复成功。ECS 生产入口再搜到 10 条（1.785 秒）；经 ECS 隧道调用 `/social/content`、`refresh=true` 非缓存读取同一回答，正文 540 字符完整（2.157 秒）。搜索／详情健康恢复，旧 09:38 拒绝记录与用量保留。真实验证未再次出现旧辅助 403，因此该响应的隔离分支由离线测试覆盖，后续仍需观察；未发送测试群卡，也不据此宣称完整报告或定时整轮通过。
+
+基础爬虫及其依赖健康正常；全站深度检查因独立数据服务持续 8 秒超时返回 503，Ubuntu 本机探测也超时，故障记录始于本次部署前 10:14。该服务未重启。抖音原会话验证暂停、小红书详情 open_note 操作故障均保留。
 
 ## 已选方案与范围
 
-**已部署的摘录扩展**：Quora 搜索摘要由 120 扩至 600 字符，配套 Python `social/base.py` 同步上限；用于 ECS 全量分批相关性评分，仍标 `body_complete=false`，不能作为完整正文生成报告。worker Quora 17 项、Python Quora 12 项及旧社媒 55 项离线验证通过。只增摘要长度，不增加搜索次数、翻页、重试或改变平台预算／暂停。11 月 18 日发布后核实 Quora 仍为 risk 暂停，已用 24 次保留；未向平台发起搜索验证。发布前代码和状态在 `/home/zhang/.local/state/mediacrawler-screening-deploy-20261118/`，ECS 备份在 `/root/deploy-backups/monitor-screening-20261118/`。
+**已部署的摘录扩展**：Quora 搜索摘要由 120 扩至 600 字符，配套 Python `social/base.py` 同步上限；用于 ECS 全量分批相关性评分，仍标 `body_complete=false`，不能作为完整正文生成报告。worker Quora 17 项、Python Quora 12 项及旧社媒 55 项离线验证通过。只增摘要长度，不增加搜索次数、翻页、重试或改变平台预算／暂停。11 月 18 日 0.9.1 发布当时 Quora 仍为 risk 暂停，已用 24 次保留，未向平台发起搜索验证；随后 0.9.2 恢复见上节。发布前代码和状态在 `/home/zhang/.local/state/mediacrawler-screening-deploy-20261118/`，ECS 备份在 `/root/deploy-backups/monitor-screening-20261118/`。
 
 固定 NAS → 独立系统 Chrome → 网页自身 SSR 数据。原生搜索和详情已通过小样，不引入 Serper，不重放 Quora 内部 GraphQL、不增加签名算法，也不接 CookieBridge。用户已在 Quora 专用 profile 完成首次启动及登录。CLI 不变。
 
@@ -35,7 +51,7 @@ ECS `platforms.js` 注册，关键词最多 5 个、默认推送上限 2 条、�
 
 09:38:41 详情完整读取成功；09:38:44 后台附带 `AskQuestionStepQuery` 返回 HTTP 403，响应头 `cf-mitigated: challenge`。记录为 bootstrap、active=false，但这是明确的挑战响应，仍按会话级 risk 保留暂停。09:57 只读检查专用页面已登录、无可见验证框，没有重新导航或清理暂停／预算。
 
-Cloudflare [官方说明](https://developers.cloudflare.com/cloudflare-challenges/challenge-types/challenge-pages/detect-response/)确认该响应头标记挑战页面，后台 fetch／XHR 也可遇到；不能由此声称用户一定能看到验证码。当前告警把请求级挑战写成“平台明确要求验证”，处理建议不够精确；此次未修改告警逻辑或恢复会话。需先诊断被挑战的请求与主任务关系，再做受控恢复验收，不因页面仍可读而自动解除保护。
+Cloudflare [官方说明](https://developers.cloudflare.com/cloudflare-challenges/challenge-types/challenge-pages/detect-response/)确认该响应头标记挑战页面，后台 fetch／XHR 也可遇到；不能由此声称用户一定能看到验证码。当时告警把请求级挑战写成“平台明确要求验证”，处理建议不够精确；09:57 当次未修改告警逻辑或恢复会话。随后已按上节 0.9.2 诊断、准确分类并恢复，不因页面仍可读而自动解除保护。
 
 ## 验证记录与限制
 
