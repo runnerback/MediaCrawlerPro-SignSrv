@@ -11,7 +11,7 @@ import tornado.httpserver
 import tornado.web
 from pydantic import ValidationError
 
-from .models import ObserveRequest, ReadRequest, DyReadRequest, QuoraReadRequest, QuoraDiagnoseRequest, HealthRequest, CostRequest, FaultRequest, ResumeRequest, SearchRequest, SessionRequest, WorkerError
+from .models import ObserveRequest, ReadRequest, DyReadRequest, DyDiagnoseRequest, QuoraReadRequest, QuoraDiagnoseRequest, HealthRequest, CostRequest, FaultRequest, ResumeRequest, SearchRequest, SessionRequest, WorkerError
 from .runtime import Session
 
 
@@ -50,7 +50,7 @@ class Handler(tornado.web.RequestHandler):
                 req = validate(ResumeRequest)
                 coro = session.resume(operation=req.operation)
             elif action == "session/diagnose":
-                req = validate(QuoraDiagnoseRequest)
+                req = validate(DyDiagnoseRequest if session.platform == "dy" else QuoraDiagnoseRequest)
                 coro = session.diagnose(req)
             elif action == "search":
                 req = validate(SearchRequest)
@@ -77,7 +77,8 @@ class Handler(tornado.web.RequestHandler):
             self.set_status(400)
             self.write({"ok": False, "kind": "parse", "error": "请求参数不合法"})
         except WorkerError as e:
-            self.write({"ok": False, "kind": e.kind, "error": e.message})
+            self.write({"ok": False, "kind": e.kind, "error": e.message, "blocked": e.blocked,
+                        "fault": e.fault or session.state.get("first_fault")})
         except asyncio.CancelledError:
             return
         except tornado.web.HTTPError:

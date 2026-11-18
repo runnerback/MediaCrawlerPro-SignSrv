@@ -14,9 +14,10 @@ from .douyin import FILTER_LABELS, matches, parse_response, any_search_params, c
 from .models import WorkerError, validate_nas_proxy
 from .accounting import Accounting
 from .lifecycle import BrowserLifecycle, LEGACY_IDLE_REASONS
+from .douyin_recovery import DouyinRecovery
 
 
-class Session(BrowserLifecycle, Accounting):
+class Session(DouyinRecovery, BrowserLifecycle, Accounting):
     action_gap = 25
     platform = "dy"
     cookie_origin = "https://www.douyin.com"
@@ -46,6 +47,9 @@ class Session(BrowserLifecycle, Accounting):
             self.state.setdefault("reason_kind", "session")
         if not self.state.get("paused") or (self.state.get("reason_kind") == "session" and self.state.get("reason") in LEGACY_IDLE_REASONS):
             self.state.update(paused=False, reason_kind="", reason="浏览器按需启动，等待任务")
+        if self.state.get("paused"):
+            self.state.setdefault("first_fault", {"kind": self.state.get("reason_kind", "session"),
+                "error": self.state.get("reason", ""), "source": "legacy_unknown", "operation": None, "at": None})
         self.save()
         # 当前 9 个抖音 / 11 个小红书关键词，兼顾完整监控、手动复测及报告读取。
         # 这里只限制请求容量；搜索节奏、动作间隔和平台验证暂停分别保持。
@@ -66,7 +70,7 @@ class Session(BrowserLifecycle, Accounting):
         os.chmod(temp, 0o600)
         temp.replace(self.file)
 
-    def pause(self, reason, kind="session", operation=None):
+    def pause(self, reason, kind="session", operation=None, *, source="browser"):
         # 后台请求超出本地预算不能覆盖登录／验证等会话暂停，否则窗口到期会误恢复。
         if kind in ("rate", "quota") and self.state.get("paused") and self.state.get("reason_kind") not in ("rate", "quota"):
             return
@@ -74,6 +78,17 @@ class Session(BrowserLifecycle, Accounting):
             self.state["operations"][operation] = {"paused": True, "kind": kind, "error": reason, "at": time.time()}
             self.save()
             return
+        if not self.state.get("paused") or not self.state.get("first_fault"):
+            # 已有旧暂停的时间、通道不能补造。
+            existing = self.state.get("paused")
+            self.state["first_fault"] = {
+                "kind": self.state.get("reason_kind", "session") if existing else kind,
+                "error": self.state.get("reason", "") if existing else reason,
+                "source": "legacy_unknown" if existing else source,
+                "operation": None if existing else (operation or self.active_operation),
+                "at": None if existing else time.time(),
+            }
+        self.state["fault_generation"] = self.state.get("fault_generation", 0) + 1
         self.state.update(paused=True, reason=reason, reason_kind=kind)
         self.save()
 
@@ -88,7 +103,7 @@ class Session(BrowserLifecycle, Accounting):
             self.check_paused(required)
             fault = self.state["operations"].get(operation, {})
             if fault.get("paused"):
-                raise WorkerError(fault["kind"], fault["error"])
+                raise WorkerError(fault["kind"], fault["error"], blocked=True, fault=fault)
             return
         if not self.state["paused"]:
             return
@@ -99,7 +114,7 @@ class Session(BrowserLifecycle, Accounting):
             self.state.update(paused=False, reason_kind="", reason="本地预算窗口已恢复")
             self.save()
             return
-        raise WorkerError(kind, self.state["reason"])
+        raise WorkerError(kind, self.state["reason"], blocked=True, fault=self.state.get("first_fault"))
 
     async def login_state(self):
         if not self.browser_alive():
@@ -134,6 +149,7 @@ class Session(BrowserLifecycle, Accounting):
             self.check_budget(1)
         except WorkerError as e:
             return {"ok": False, "kind": e.kind, "error": e.message,
+                    "blocked": e.blocked, "fault": e.fault,
                     "scope": "session" if e.kind in ("login", "risk", "session", "rate", "quota") else operation}
         return {"ok": True, "kind": "", "error": "", "scope": operation,
                 "state": self.lifecycle_status()["state"]}
@@ -153,7 +169,10 @@ class Session(BrowserLifecycle, Accounting):
         return {"accepted": True}
 
     async def external_fault(self, req):
-        self.pause({"login": "HTTP 通道登录失效，请检查 CookieBridge，并确认专用会话", "risk": "HTTP 通道要求验证，所有通道暂停；不换通道重试", "session": "HTTP 调用方报告会话不可用"}[req.kind], req.kind)
+        # 兼容旧调用方：已有暂停不能被 HTTP 保护通知改写。
+        if self.state.get("paused") and self.state.get("reason_kind") not in ("rate", "quota"):
+            return self.status()
+        self.pause({"login": "HTTP 通道登录失效，请检查 CookieBridge，并确认专用会话", "risk": "HTTP 通道要求验证，所有通道暂停；不换通道重试", "session": "HTTP 调用方报告会话不可用"}[req.kind], req.kind, operation=req.operation, source="http")
         return self.status()
 
     def status(self):
@@ -172,7 +191,9 @@ class Session(BrowserLifecycle, Accounting):
                 "requests_window": sum(t > time.time() - 600 for t in self.state["hits"]),
                 "operations": {op: self.operation_status(op) for op in ("search", "read")},
                 "budget": self.costs(),
-                "diagnostic": self.state.get("diagnostic", {})}
+                "diagnostic": self.state.get("diagnostic", {}),
+                "first_fault": self.state.get("first_fault") if self.state.get("paused") else None,
+                "recovery": self.state.get("dy_diagnosis") if self.platform == "dy" else None}
 
     def phase(self, name):
         diagnostic = self.state.setdefault("diagnostic", {})
@@ -324,6 +345,7 @@ class Session(BrowserLifecycle, Accounting):
             self.check_paused()
             self.state["operations"].pop(operation, None)
         else:
+            self.state["last_fault"] = self.state.pop("first_fault", None)
             self.state.update(paused=False, reason_kind="", reason="会话已确认；操作暂停需分别确认恢复")
         self.save()
         return self.status()

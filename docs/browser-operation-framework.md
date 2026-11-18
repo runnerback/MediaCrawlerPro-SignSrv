@@ -1,8 +1,18 @@
 # 浏览器操作隔离与跨通道台账
 
-- **文档版本**：v1.1；更新日期：2026-11-17。
+- **文档版本**：v1.2；更新日期：2026-11-18。
 - **实现版本**：worker 0.7.0，协议 `/browser/v1`；Python 文档 v2.35，ECS 文档 v3.772。
 - **发布状态**：已于 2026-11-17 15:58–16:00 +08 部署 Ubuntu 两 worker、Python 与 ECS。抖音详情仍走 HTTP；浏览器详情候选保持关闭，未做真实对照，不宣称候选成功率或风控改善。
+
+## 2026-11-18 暂停传播修正（worker 0.9.3 / Python v2.41，已部署）
+
+09:13 抖音网页搜索返回 `verify_check`；10:13 HTTP 详情在本地票据检查时被已有风险暂停拦截，却再次调用 `session/fault`，把原原因改写为“HTTP 通道要求验证”；13:40 重遇暂停又被计为新风控。这不是三次独立的平台拒绝。
+
+worker 的错误响应新增 `blocked` 和 `fault`，`first_fault` 保存首次来源、操作、原因和时间，重启保留。旧状态缺少原始证据时标 `legacy_unknown` / 时间为空，不按升级时间补造。`session/fault` 不覆盖已有会话暂停；新 HTTP 风险仍记录 `source=http` 并保护全会话。Python 透传元数据，已有暂停不再上报 HTTP 风险、不累加 incidents、不延长冷却；日志区分本地拦截和新请求失败。原有 kind 保持，兼容 ECS / Bridge。
+
+抖音新增本机鉴权 `POST /browser/v1/session/diagnose`：需要 `platform=dy`、`confirmed=true`、唯一 request_id、query、`publish_days=7`；`restore_on_success` 默认 false。诊断占用 busy 并保持自动任务暂停，沿用原 profile、固定 NAS、预算和网页请求；仅一个关键词的首屏与一周筛选，不翻页、不读 HTTP 详情、不重复请求。登录前后检查通过、返回非空结果、无新故障或预算错误才算通过；显式要求 restore 时才解除会话暂停和已验证的 search 操作暂停。失败、取消、空结果均不恢复；请求 ID 保留，不清用量。一次成功只证明当次搜索恢复，不证明 HTTP 详情或长期稳定性。
+
+运维 CLI：在原 worker 环境中运行 `python -m browser_worker.control diagnose --platform dy --query '智驾 发布会' --restore-on-success`。不得先 resume 再探测。诊断结果写 `dy_diagnosis` 并经 status / Python 操作健康透传。部署先三 worker（共享源码），再 Python social；不需要重启 ECS / Bridge。发布前核对整轮监控完成日志、报告与下载、浏览器在途任务；不能只看关键词队列归零。
 
 ## 故障边界
 
@@ -72,3 +82,10 @@ worker 79 项、Python 适配及 Reddit 50 项、既有社媒 55 项、部署范
 - 备份及证据：Ubuntu `/home/zhang/.local/state/mediacrawler-operation-framework-20261117-155623/`；ECS `/var/backups/feishu-tool/browser-operation-framework-20261117-155623/`。均为私有目录，包含部署前代码 / 状态、部署后健康与真实请求结果；Ubuntu 文档最终回写通过 docs 目标同步，不再次重启。ECS 发布记录在本地项目文档维护。
 
 少量验收通过不代表完整每日轮次或长期成功率已验证；搜索控件偶发问题和抖音候选的音视频完整性 / 性能对照仍需后续观察。
+
+## 2026-11-18 抖音恢复验收
+
+- 14:25:02「智驾测评」手动监控已完成（20 条、推送 1/1），确认整轮终态后才发布。14:26–14:27 通过原部署脚本更新三 worker 与 Python social，三平台原预算 hits 和暂停／操作状态逐项保留；ECS、Bridge、旧 signsrv 未重启。
+- 14:27:23–14:27:32 仅执行一次诊断：`智驾 发布会`，首屏及一周筛选，返回 9 条；没有可见验证，4 次实际内容请求含网页预取，日用量 24→28。未重试、未翻页、未读取 HTTP 详情、未生成报告或测试群推送。worker 保存 passed / restored=true 并解除暂停；历史故障归档为 last_fault，旧状态缺少来源的字段仍如实标 unknown。
+- 后续发现旧版本 14:20 的重复告警曾把 Python 冷却延长至约 14:50，新增成功证明与冷却同步：仅清启动时间早于恢复证明的旧冷却，新风险不能被旧证明清除。14:37:27 确认本轮报告终态与自动分发完成，14:38 通过原脚本补充发布 Python social，随后按 worker 成功证明清除旧 search/read 冷却，均为 0；未再次执行平台搜索。原风险与用量保留，未手动强制标绿。
+- 验证：worker 136 项、Python 适配 59 项、原社媒 55 项离线通过（共 250 项）。备份与单次探测证据：Ubuntu `/home/zhang/.local/state/dy-pause-fix-20261118-1426/`；原始响应只存元数据，无 Cookie 或签名 URL。

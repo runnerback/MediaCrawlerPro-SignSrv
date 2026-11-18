@@ -1,8 +1,8 @@
 # Quora 浏览器与资讯流水线
 
-- 文档版本：v1.4；更新时间：2026-11-18。
-- 生产：worker 0.9.2，协议仍为 `/browser/v1`；Python 指引 v2.40、ECS v3.779，2026-11-18 已部署。
-- 发布状态：Ubuntu、Bridge、ECS 后端与客户端已部署；三平台 worker 为 0.9.2，本次无需修改 Bridge／前端。Quora 诊断通过并已恢复，ECS 搜索和非缓存正文读取通过；0.9.0 按需启动见 [生命周期记录](browser-lifecycle.md)。生产模型报告与完整定时轮次仍待验收。开发清单见 [工作区接入清单](../../docs/quora-integration.md)。
+- 文档版本：v1.5；更新时间：2026-11-18。
+- 当前生产共享 worker 0.9.3，Quora 行为沿用 0.9.2；协议仍为 `/browser/v1`。Quora 恢复功能的发布基线为 Python v2.40 / ECS v3.779，后续版本见各仓库指引。
+- 发布状态：Ubuntu、Bridge、ECS 后端与客户端已部署；0.9.2 Quora 发布未修改 Bridge／前端。Quora 诊断通过并已恢复，ECS 搜索和非缓存正文读取通过；0.9.0 按需启动见 [生命周期记录](browser-lifecycle.md)。生产模型报告、Obsidian 与三渠道分发已有两篇实际产物，见文末 2026-11-18 核查；完整多日定时稳定性继续观察。开发清单见 [工作区接入清单](../../docs/quora-integration.md)。
 
 ## 恢复诊断与辅助请求隔离（0.9.2，已部署）
 
@@ -91,3 +91,18 @@ Cloudflare [官方说明](https://developers.cloudflare.com/cloudflare-challenge
 5. ECS 通过 `tools/deploy-ecs.sh backend-quora` 固定八文件发布平台注册／OTA 默认词／卡片／队列及告警，前端按既有构建和 frontend 目标发布；`backend-browser` 仅包含其原窄范围及新依赖队列，不足以首次注册 Quora。部署检查已加入 `quora-browser-pace.json` 在途状态，data 继续排除。Bridge 通过 `tools/deploy-bridge.sh bridge` 同步工具和 persona。
 6. 验收 `/social/health` 操作来源和预算、桥 `/ready`、ECS `/api/health/deep`；配置少量英文关键词，再做一条完整生产报告和分发稿验收。群发测试需另有明确发送指令。
 7. 回退先关闭 `SOCIAL_QUORA_ENABLED`、清空或停用 Quora 关键词，保留内容库、profile、state 和已生成文件；源码按兼容组合恢复。不要用旧 state 覆盖新增请求成本。
+
+## 2026-11-18 Obsidian 与分发生产核查
+
+14:35 +08 只读核对内容库、NAS 实际文件与 frontmatter，确认 14:11 生成的两篇 Quora 来源报告已完成：
+
+- 《特斯拉 Cybercab 智驾发布全解析》：飞书 `MABtwFqLWihhqckldB2cpclxnig`。
+- 《特斯拉柏林扩建与 Cybercab 智驾解析》：飞书 `VeOtw5ZzDiNBCSkyH8oc5lG7nne`。
+
+两篇 `reports.status=done`，Obsidian `.md` 和分发目录实际存在，`red/wechat/x` 均 done；三个渠道的稿件和公众号 HTML 已落盘。报告目录为 NAS vault `_PAFP/PROJECT-自动化洗稿/01 智驾/发布会/2026-11/`，分发目录为 `_PAFP/PERMANENT/02 智驾/发布会/2026-11/<报告名>/01 小红书、02 公众号、03 X`。这里记录的是生成分发稿，不代表已发布到外部平台。本次核查没有重跑报告、模型或分发，没有发送消息。
+
+共用注册表包含 dy/xhs/zhihu/wb/reddit/quora 六类社媒来源，均有真实 Obsidian 归档和已完成分发产物；B 站、YouTube 也走相同归档和分发收尾。知乎另有两篇 11-17 历史稿件存在 pending 渠道，这是执行状态，不是缺少平台接入。
+
+14:26 共享 worker 已升级至 0.9.3（抖音暂停传播修复）；Quora 搜索／正文实现保持本节前述 0.9.2 行为，原会话政策和预算保留。
+
+14:39 复查新增《GTS.AI 视频标注服务能力解读》《自主武器条约可行性分析》两篇，Quora 累计 4 篇 Obsidian 笔记和三渠道稿件均实际存在，red/wechat/x 全部 done。当前六类社媒实际归档：dy 34、xhs 10、zhihu 43、wb 41、reddit 26、quora 4；B 站 543、YouTube 427。14:36 两条小红书新报告被已有 open_note 详情暂停拦截，未进入归档；不把已接入等同于每条任务成功。

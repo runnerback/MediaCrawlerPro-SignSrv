@@ -6,9 +6,10 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class WorkerError(Exception):
-    def __init__(self, kind: str, message: str):
+    def __init__(self, kind: str, message: str, *, blocked=False, fault=None):
         super().__init__(message)
         self.kind, self.message = kind, message
+        self.blocked, self.fault = blocked, fault
 
 
 class StrictModel(BaseModel):
@@ -77,6 +78,13 @@ class QuoraDiagnoseRequest(SearchRequest):
     confirmed: Literal[True]
     publish_days: Literal[7] = 7
     limit: Literal[5] = 5
+
+
+class DyDiagnoseRequest(SearchRequest):
+    platform: Literal["dy"] = "dy"
+    confirmed: Literal[True]
+    publish_days: Literal[7] = 7
+    restore_on_success: bool = False
 
 
 class ReadRequest(StrictModel):

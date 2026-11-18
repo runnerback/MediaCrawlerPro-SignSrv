@@ -13,13 +13,16 @@ async def main():
     parser.add_argument("action", choices=["status", "open", "resume", "probe", "observe", "diagnose"])
     parser.add_argument("--query", default="智驾 发布会")
     parser.add_argument("--days", type=int, choices=[0, 1, 7, 180], default=7)
+    parser.add_argument("--restore-on-success", action="store_true", help="抖音诊断通过后恢复；失败仍暂停")
     parser.add_argument("--platform", choices=["dy", "xhs", "quora"], default=os.getenv("BROWSER_WORKER_PLATFORM", "dy"))
     args = parser.parse_args()
     token = os.environ["BROWSER_WORKER_TOKEN"]
     if args.platform == "quora" and args.action == "observe":
         parser.error("Quora 使用网页 SSR，不支持旧响应观察模式")
-    if args.action == "diagnose" and args.platform != "quora":
-        parser.error("一次性搜索／正文诊断仅用于 Quora")
+    if args.action == "diagnose" and args.platform not in ("dy", "quora"):
+        parser.error("一次性诊断仅用于抖音或 Quora")
+    if args.restore_on_success and (args.platform != "dy" or args.action != "diagnose"):
+        parser.error("--restore-on-success 仅用于抖音 diagnose")
     port = {"dy": 8992, "xhs": 8994, "quora": 8996}[args.platform]
     base = f"http://127.0.0.1:{port}/browser/v1"
     async with httpx.AsyncClient(timeout=180 if args.action == "diagnose" else 65 if args.action == "observe" else 45, trust_env=False) as c:
@@ -30,8 +33,11 @@ async def main():
             # 只供人工完成登录/验证后运行，不在自动任务中调用。
             r = await c.post(base + "/session/resume", headers=headers, json={"platform": args.platform, "confirmed": True})
         elif args.action == "diagnose":
-            r = await c.post(base + "/session/diagnose", headers=headers, json={"platform": "quora", "confirmed": True,
-                "request_id": uuid.uuid4().hex, "query": args.query, "publish_days": 7, "limit": 5})
+            body = {"platform": args.platform, "confirmed": True,
+                    "request_id": uuid.uuid4().hex, "query": args.query, "publish_days": 7, "limit": 5}
+            if args.platform == "dy":
+                body["restore_on_success"] = args.restore_on_success
+            r = await c.post(base + "/session/diagnose", headers=headers, json=body)
         else:
             body = {"platform": args.platform}
             path = "/session/open"
