@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 from pydantic import ValidationError
 from browser_worker import quora
@@ -17,6 +17,16 @@ POST = "https://www.quora.com/profile/Test-Writer/A-road-test"
 
 
 class ParserTests(unittest.TestCase):
+    def test_long_search_preview_remains_preview_and_keeps_english_context(self):
+        data = quora.page_data((FIX / "search.html").read_text(), "searchConnection")
+        entity = data['edges'][0]['node']['previewAnswer']
+        entity['content'] = json.dumps({'sections': [{'spans': [{'text': 'English driving experience. ' * 40}]}]})
+        with patch.object(quora, 'page_data', return_value=data):
+            r = quora.parse_search('fixture', 20)['data'][0]
+        self.assertEqual(len(r['excerpt']), 600)
+        self.assertFalse(r['body_complete'])
+        self.assertNotIn('body', r)
+
     def test_search_returns_answers_and_posts_not_questions_or_full_body(self):
         r = quora.parse_search((FIX / "search.html").read_text(), 20)
         self.assertEqual([x["id"] for x in r["data"]], ["answer-10001", "article-20001"])

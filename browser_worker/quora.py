@@ -183,7 +183,7 @@ def parse_search(html, limit):
         if row["id"] not in seen:
             seen.add(row["id"])
             # 搜索只提供线索，不携带可被误用的完整正文。
-            row["excerpt"] = row.pop("body")[:120]
+            row["excerpt"] = row.pop("body")[:600]
             row.pop("images")
             rows.append(row)
     return {"status_code": 0, "data": rows[:limit], "has_more": bool((connection.get("pageInfo") or {}).get("hasNextPage")),

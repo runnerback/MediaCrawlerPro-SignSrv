@@ -2,7 +2,7 @@
 
 - **文档版本**：v1.0；日期：2026-11-17。
 - **实现版本**：worker 0.9.0；Python 指引 v2.38；ECS 指引 v3.777。
-- **发布状态**：代码与离线验证完成，待生产部署验收。
+- **发布状态**：Ubuntu、Bridge 与 ECS 已部署；三平台真实冷启动搜索通过。未重启整台 Ubuntu，完整定时轮次仍待观察。
 
 ## 行为与边界
 
@@ -31,3 +31,21 @@ worker 冷启动最多 30 秒，实际动作最多 38 秒；报告等待最多 6
 离线覆盖：开机 / 健康不开窗、冷启动 / 复用、关窗重建、后台激活、并发只启动一次、预算和故障先检查、旧状态迁移、启动失败退避、任务中关闭不重放、详情等待及 CookieBridge 独立性。
 
 实际 Chrome 使用独立临时 profile 和本机 HTTP 静态页验证启停、工作标签关闭、资料持久化；不使用生产 profile、CDP 端口或平台请求。测试源码为 `test/test_browser_lifecycle.py`、`test/test_browser_lifecycle_dom.py`；后者可用 `BROWSER_LIFECYCLE_HEADFUL_TEST=1` 验证有界面窗口最小化后的恢复。生产单词验收和多日定时稳定性分别记录，不以离线通过代替平台验收。
+
+## 2026-11-17 生产验收
+
+19:44–19:45 +08 按上述顺序部署 ECS、Bridge、Python 和三 worker。三个 worker 均 active / enabled、版本 0.9.0；重启后状态均 idle，8993 / 8995 / 8997 未监听，证明服务启动和生产健康查询没有打开 Chrome。没有重启整机或改动旧签名进程。原日用量和操作暂停保留：抖音部署前 82，随后 HTTP 登录探测正常记为 83；小红书 82，Quora 60。
+
+通过 ECS 13097 → 资源服务 → worker，分别提交一次 `recent_days=7`、`limit=2` 的搜索；没有先调 session/open，没有命中缓存，也没有触发监控群推送：
+
+| 平台 | 关键词 | 包含启动的耗时 | 结果 |
+|---|---|---|---|
+| 抖音 | 智能驾驶 | 8.74 秒 | 2 条，原登录有效 |
+| 小红书 | 智驾发布会 | 8.54 秒 | 2 条，首屏与一周筛选成功 |
+| Quora | Tesla FSD | 3.67 秒 | 2 条，原登录有效 |
+
+复查三平台均 ready、无新增会话暂停、无在途任务，外部协议防护 verified；日用量分别 87 / 84 / 63。Bridge `/ready` 22 个工具，部署探针通过；ECS 基础依赖健康正常。**小红书详情在本次部署前已有 `open_note / TimeoutError` 的 read 暂停，升级及搜索成功均未解除它**；ECS 社媒健康继续如实报告该故障，不宣称所有操作健康。
+
+离线通过 worker 111 项、实际 Chrome 生命周期 1 项（无头和有界面各运行一次）、Python 适配及操作健康 46 项、原社媒脚本 55 项；ECS / Bridge / 队列 / 告警和部署回归通过。生产仅验证本次冷启动搜索，关工作页、关进程及最小化恢复由真实 Chrome 隔离测试覆盖，不替代多日稳定性验收。
+
+发布前代码及状态、发布后 idle / ready 证据保存在 Ubuntu `/home/zhang/.local/state/mediacrawler-lifecycle-deploy-20261117/`；ECS 两个源码备份及实际搜索响应在 `/root/deploy-backups/browser-lifecycle-20261117/`。目录 0700、证据 0600，登录资料与响应不入 Git；回退不覆盖 state。
