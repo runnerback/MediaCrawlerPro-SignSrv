@@ -1,6 +1,6 @@
 # CLAUDE.md（SignSrv 项目级指引）
 
-- **文档版本**: v1.24；更新时间：2026-11-19（小红书 worker 0.9.4 详情直接导航及有限退避已部署，两篇原失败内容读取通过；抖音 / Quora 运行版本仍为 0.9.3）
+- **文档版本**: v1.25；更新时间：2026-11-19（三平台 worker 0.9.5，本地容量、故障证据及小红书有限恢复）
 - **更新时间**: 2026-09-24（迁 Ubuntu 常驻：systemd 单元 `signsrv`，端口 **8991**——8989 在 Ubuntu 是 whisper-srv；`bash deploy-ubuntu.sh` 部署，uv 管理的 Python 3.12 建 `.venv`，`SIGN_TYPE=javascript` 不装 Playwright 浏览器；消费方 Ubuntu 本机 serve.py 用 `http://127.0.0.1:8991`，mac 的 main.py / serve.py 用 `http://zhang-legion-y9000p-irx9.local:8991`）
 
 本文件为 Claude Code 在本仓库工作时的指引。优先级低于 `~/.claude/CLAUDE.md` 全局规则，高于默认行为。

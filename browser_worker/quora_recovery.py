@@ -11,7 +11,12 @@ OBSERVE_SECONDS = 3
 
 class QuoraRecovery:
     def recovery_status(self):
-        return {"diagnosis": self.state.get("quora_diagnosis"),
+        diagnosis = self.state.get("quora_diagnosis")
+        if diagnosis:
+            first = self.state.get("first_fault") or {}
+            superseded = bool(self.state.get("paused") and first.get("at") and first["at"] > diagnosis.get("finished_at", 0))
+            diagnosis = {**diagnosis, "superseded": superseded, "valid_for_recovery": self.recovery_proof_valid() and not superseded}
+        return {"diagnosis": diagnosis,
                 "auxiliary_warning": self.state.get("quora_auxiliary_warning"),
                 "auxiliary_policy": self.state.get("quora_auxiliary_policy")}
 
@@ -43,6 +48,7 @@ class QuoraRecovery:
         return result
 
     async def diagnose(self, req):
+        self.check_remote_wait()
         if self.busy or self.read_queued:
             raise WorkerError("gap", "Quora 有在途任务，不能启动诊断")
         if not self.state.get("paused"):
@@ -113,6 +119,7 @@ class QuoraRecovery:
             self.save()
 
     async def resume(self, operation=None):
+        self.check_remote_wait()
         if operation:
             self.check_paused()
             return await super().resume(operation)

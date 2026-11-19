@@ -7,6 +7,7 @@ from .models import WorkerError
 
 class DouyinRecovery:
     async def diagnose(self, req):
+        self.check_remote_wait()
         if self.platform != "dy":
             raise WorkerError("unsupported", "此诊断只用于抖音")
         if self.busy:

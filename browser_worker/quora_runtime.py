@@ -6,6 +6,7 @@ import time
 from urllib.parse import urlencode, urlsplit, parse_qs
 
 from . import quora
+from .capacity import remote_rate
 from .models import WorkerError
 from .runtime import Session
 from .quora_recovery import QuoraRecovery, POLICY_VERSION
@@ -115,7 +116,7 @@ class QuoraSession(QuoraRecovery, Session):
         # 登录墙的文档 403 由 navigate 结合页面识别。后续拒绝单独留证，不能仅凭 403 宣称验证码。
         if "/graphql/" in urlsplit(response.url).path and self.any_params(response.request) is not None:
             challenged = response.headers.get("cf-mitigated") == "challenge"
-            kind = "login" if response.status == 401 else "risk" if challenged or response.status == 429 else "denied" if response.status == 403 else None
+            kind = "login" if response.status == 401 else "risk" if challenged else "remote_rate" if response.status == 429 else "denied" if response.status == 403 else None
             if kind:
                 try:
                     payload = json.loads(response.request.post_data or "{}")
@@ -137,8 +138,12 @@ class QuoraSession(QuoraRecovery, Session):
                     self.save()
                     return
                 record["enforcement"] = "session_stop"
-                self.budget_error = WorkerError(kind, self.refusal_message(record))
+                self.budget_error = remote_rate(response.headers) if kind == "remote_rate" else WorkerError(kind, self.refusal_message(record))
                 self.pause(self.budget_error.message, kind)
+                if kind == "remote_rate":
+                    self.record_remote_wait(self.budget_error.fault)
+                if kind == "remote_rate" and self.state["first_fault"]["kind"] == kind:
+                    self.state["first_fault"].update(self.budget_error.fault)
                 self.state["quora_fault"] = {"source": "auxiliary" if auxiliary else "core_or_unknown", "reason": self.budget_error.message}
                 self.save()
 
@@ -177,6 +182,8 @@ class QuoraSession(QuoraRecovery, Session):
         if await self.visible_verification():
             raise WorkerError("risk", "Quora 出现验证界面，请人工处理")
         status = response.status if response else 0
+        if status == 429 and response.headers.get("cf-mitigated") != "challenge":
+            raise remote_rate(response.headers)
         if status in (403, 429):
             kind = "risk" if status == 429 or response.headers.get("cf-mitigated") == "challenge" else "denied"
             raise WorkerError(kind, f"Quora 拒绝页面请求（HTTP {status}）；" + ("平台限流或验证" if kind == "risk" else "尚未确认验证码或拒绝原因"))

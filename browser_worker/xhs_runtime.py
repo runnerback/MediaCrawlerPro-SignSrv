@@ -6,6 +6,7 @@ from urllib.parse import urlencode, urlsplit
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from . import native, xhs
+from .capacity import remote_rate
 from .models import WorkerError
 from .runtime import Session
 from .xhs_read_recovery import XhsReadRecovery
@@ -61,10 +62,12 @@ class XhsSession(XhsReadRecovery, Session):
                 raise WorkerError("parse", "小红书响应超过大小上限")
             xhs.payload_of(raw)
         except WorkerError as error:
-            if error.kind in ("login", "risk", "parse"):
-                if error.kind in ("login", "risk") or self.active_operation == self.request_operation(response.request):
+            if error.kind in ("login", "risk", "denied", "remote_rate", "parse"):
+                if error.kind in ("login", "risk", "denied", "remote_rate") or self.active_operation == self.request_operation(response.request):
                     self.budget_error = error
-                self.pause(error.message, error.kind, operation=None if error.kind in ("login", "risk") else self.request_operation(response.request))
+                if error.kind == "remote_rate":
+                    self.record_remote_wait(error.fault)
+                self.pause(error.message, error.kind, operation=None if error.kind in ("login", "risk", "denied", "remote_rate") else self.request_operation(response.request))
         except (Exception, asyncio.CancelledError):
             return  # 不记录可能带 token 的异常原文。
 
@@ -72,6 +75,10 @@ class XhsSession(XhsReadRecovery, Session):
     def check_http(response):
         if response.status == 401:
             raise WorkerError("login", "小红书网页要求重新登录")
+        if response.status == 429 and getattr(response, "headers", {}).get("cf-mitigated") != "challenge":
+            raise remote_rate(getattr(response, "headers", {}))
+        if response.status == 403 and getattr(response, "headers", {}).get("cf-mitigated") != "challenge":
+            raise WorkerError("denied", "小红书网页拒绝请求（HTTP 403），原因待核查")
         if response.status in (403, 412, 429, 461, 471):
             raise WorkerError("risk", "小红书网页拒绝请求或要求人工验证")
         if response.status != 200:
@@ -174,12 +181,26 @@ class XhsSession(XhsReadRecovery, Session):
                 raise self.budget_error
             self.check_budget(required=2)
             self.phase("open_filter")
-            await self.page.mouse.move(0, 0)
-            await self.filter_trigger().hover(timeout=5000)
-            option = self.page.locator('.tags:not([aria-hidden="true"])').filter(has_text=re.compile("^" + re.escape(xhs.FILTER_LABELS[req.publish_days]) + "$"))
-            self.phase("select_filter")
-            result = await self.capture(lambda: option.click(delay=100, timeout=5000), req.query, req.publish_days)
-            await self.page.mouse.move(0, 0)
+            try:
+                await self.page.mouse.move(0, 0)
+                await self.filter_trigger().hover(timeout=5000)
+                option = self.page.locator('.tags:not([aria-hidden="true"])').filter(has_text=re.compile("^" + re.escape(xhs.FILTER_LABELS[req.publish_days]) + "$"))
+                self.phase("select_filter")
+                result = await self.capture(lambda: option.click(delay=100, timeout=5000), req.query, req.publish_days)
+                await self.page.mouse.move(0, 0)
+            except PlaywrightTimeoutError:
+                phase = self.state["diagnostic"]["phase"]
+                if phase in ("open_filter", "select_filter"):
+                    self.state["diagnostic"]["first_page_candidates"] = len(result.get("data", []))
+                if not req.allow_partial or phase not in ("open_filter", "select_filter"):
+                    raise
+                await self.settle_responses()
+                await self.login_state()
+                self.check_paused()
+                if self.budget_error:
+                    raise self.budget_error
+                self.pause(f"筛选控件超时（{phase}）", "ui", operation="search")
+                result = {**result, "coverage": "first_page_only", "filter_applied": False}
         await self.settle_responses()
         return result
 

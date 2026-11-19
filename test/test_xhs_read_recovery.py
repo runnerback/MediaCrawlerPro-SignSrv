@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
-from browser_worker.models import ReadRequest, WorkerError
+from browser_worker.models import ReadRequest, SearchRequest, WorkerError
 from browser_worker.xhs_runtime import XhsSession
 
 NOTE = "0123456789abcdef01234567"
@@ -63,16 +63,27 @@ class XhsReadRecoveryTests(unittest.IsolatedAsyncioTestCase):
             await self.s.run_action(self.req("02"), success, reserve=4, operation="read")
         success.assert_awaited_once()
 
-    async def test_repeated_failure_backs_off_to_ten_minutes_preserves_first(self):
-        for i, delay in enumerate([60, 180, 600, 600]):
+    async def test_third_failure_stops_probes_across_restart_preserves_first(self):
+        for i, delay in enumerate([60, 180, None]):
             if i:
                 self.s.state["operations"]["read"]["retry_at"] = time.time() - 1
             with self.assertRaises(WorkerError):
                 await self.s.run_action(self.req(str(i)), self.fail_read, reserve=4, operation="read")
             fault = self.s.state["operations"]["read"]
-            self.assertAlmostEqual(fault["retry_at"] - time.time(), delay, delta=2)
+            if delay is not None:
+                self.assertAlmostEqual(fault["retry_at"] - time.time(), delay, delta=2)
+            else:
+                self.assertEqual(fault["recovery"], "operator_review")
+                self.assertNotIn("retry_at", fault)
             self.assertEqual(fault["failures"], i + 1)
             self.assertEqual(fault["first_fault"]["error"], "详情加载超时")
+
+        await self.s.close()
+        self.s = XhsSession(Path(self.tmp.name), nas_proxy="http://localhost:7899")
+        with self.assertRaises(WorkerError) as error:
+            self.s.check_paused(operation="read")
+        self.assertTrue(error.exception.blocked)
+        self.s.check_paused(operation="search")
 
     async def test_login_risk_parse_and_budget_never_bypassed(self):
         self.s.pause("临时超时", "network", operation="read")
@@ -169,3 +180,46 @@ class XhsReadRecoveryTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(WorkerError) as e:
             await self.s.perform_read(self.req())
         self.assertEqual(e.exception.message, "后台验证")
+
+    async def test_partial_search_reuses_single_first_page_and_checks_session(self):
+        self.s.page = AsyncMock()
+        self.s.page.url = "https://www.xiaohongshu.com/explore"
+        field = AsyncMock()
+        self.s.page.locator = Mock(return_value=field)
+        self.s.settle_responses = AsyncMock()
+        self.s.filter_trigger = Mock(return_value=SimpleNamespace(hover=AsyncMock(side_effect=PlaywrightTimeoutError("filter"))))
+        self.s.capture = AsyncMock(return_value={"status_code": 0, "data": [{"id": "fixture"}]})
+        req = SearchRequest(platform="xhs", request_id="offline-search", query="offline", publish_days=7, allow_partial=True)
+        out = await self.s.perform_search(req)
+        self.assertEqual(out["coverage"], "first_page_only")
+        self.assertFalse(out["filter_applied"])
+        self.s.capture.assert_awaited_once()
+        self.assertEqual(self.s.state["operations"]["search"]["recovery"], "next_task")
+        self.s.check_paused(operation="read")
+        self.s.settle_responses = AsyncMock(side_effect=lambda: self.s.pause("平台要求验证", "risk"))
+        with self.assertRaises(WorkerError) as e:
+            await self.s.perform_search(req)
+        self.assertEqual(e.exception.kind, "risk")
+
+    async def test_budget_evidence_has_window_and_daily_deadlines(self):
+        self.s.window_limit = 3
+        now = time.time()
+        self.s.state["hits"] = [now-400, now-100, now-50]
+        with self.assertRaises(WorkerError) as blocked:
+            self.s.check_budget(2)
+        self.assertAlmostEqual(blocked.exception.fault["retry_at"], now + 500, delta=1)
+        self.s.daily_limit = 1
+        with self.assertRaises(WorkerError) as daily:
+            self.s.check_budget(2)
+        self.assertEqual(daily.exception.kind, "quota")
+        self.assertTrue(now <= daily.exception.fault["retry_at"] <= now + 86400)
+
+    async def test_local_memory_pressure_never_dispatches_or_consumes_budget(self):
+        from unittest.mock import patch
+        action = AsyncMock()
+        with patch("browser_worker.runtime.check_memory", side_effect=WorkerError("local_resource", "内存不足")):
+            with self.assertRaises(WorkerError) as e:
+                await self.s.run_action(self.req(), action, reserve=4, operation="read")
+        self.assertEqual(e.exception.kind, "local_resource")
+        action.assert_not_awaited()
+        self.assertEqual(self.s.state["requests"], [])

@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 from . import VERSION, native
 from .douyin import FILTER_LABELS, matches, parse_response, any_search_params, content_search_params
 from .models import WorkerError, validate_nas_proxy
+from .capacity import check_memory, remote_rate
 from .accounting import Accounting
 from .lifecycle import BrowserLifecycle, LEGACY_IDLE_REASONS
 from .douyin_recovery import DouyinRecovery
@@ -74,7 +75,7 @@ class Session(DouyinRecovery, BrowserLifecycle, Accounting):
         # 后台请求超出本地预算不能覆盖登录／验证等会话暂停，否则窗口到期会误恢复。
         if kind in ("rate", "quota") and self.state.get("paused") and self.state.get("reason_kind") not in ("rate", "quota"):
             return
-        if operation and kind not in ("login", "risk", "denied", "session", "rate", "quota"):
+        if operation and kind not in ("login", "risk", "denied", "remote_rate", "session", "rate", "quota"):
             self.state["operations"][operation] = {"paused": True, "kind": kind, "error": reason, "at": time.time()}
             self.save()
             return
@@ -91,6 +92,18 @@ class Session(DouyinRecovery, BrowserLifecycle, Accounting):
         self.state["fault_generation"] = self.state.get("fault_generation", 0) + 1
         self.state.update(paused=True, reason=reason, reason_kind=kind)
         self.save()
+
+    def record_remote_wait(self, fault):
+        until = (fault or {}).get("retry_at", 0)
+        if until > self.state.get("remote_wait_until", 0):
+            self.state["remote_wait_until"] = until
+            self.save()
+
+    def check_remote_wait(self):
+        until = self.state.get("remote_wait_until", 0)
+        if until > time.time():
+            raise WorkerError("remote_rate", "平台要求的 Retry-After 等待尚未结束", blocked=True,
+                              fault={"cause": "remote_rate", "retry_at": until})
 
     def browser_alive(self):
         return bool(self.browser and self.browser.is_connected() and self.context
@@ -150,7 +163,7 @@ class Session(DouyinRecovery, BrowserLifecycle, Accounting):
         except WorkerError as e:
             return {"ok": False, "kind": e.kind, "error": e.message,
                     "blocked": e.blocked, "fault": e.fault,
-                    "scope": "session" if e.kind in ("login", "risk", "session", "rate", "quota") else operation}
+                    "scope": "session" if e.kind in ("login", "risk", "denied", "remote_rate", "session", "rate", "quota") else operation}
         return {"ok": True, "kind": "", "error": "", "scope": operation,
                 "state": self.lifecycle_status()["state"]}
 
@@ -244,9 +257,12 @@ class Session(DouyinRecovery, BrowserLifecycle, Accounting):
         daily = self.today_count()
         window = sum(t > now - 600 for t in self.state["hits"])
         if daily + required > self.daily_limit:
-            raise WorkerError("quota", f"专用浏览器本地日预算不足（已用 {daily}/{self.daily_limit}，本次预留 {required}），次日额度恢复后再执行")
+            midnight = datetime.fromtimestamp(now, timezone(timedelta(hours=8))).replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
+            raise WorkerError("quota", f"专用浏览器本地日预算不足（已用 {daily}/{self.daily_limit}，本次预留 {required}），次日额度恢复后再执行", fault={"cause": "local_budget", "retry_at": midnight.timestamp()})
         if window + required > self.window_limit:
-            raise WorkerError("rate", f"专用浏览器本地滚动预算不足（10 分钟已用 {window}/{self.window_limit}，本次预留 {required}），等待窗口释放后再执行")
+            hits = sorted(t for t in self.state["hits"] if t > now - 600)
+            due = hits[min(len(hits), window + required - self.window_limit) - 1] + 600 if hits else now + 600
+            raise WorkerError("rate", f"专用浏览器本地滚动预算不足（10 分钟已用 {window}/{self.window_limit}，本次预留 {required}），等待窗口释放后再执行", fault={"cause": "local_budget", "retry_at": due})
 
     def request_seen(self, request):
         """被动记账，不 abort / route，不改变缓存或 Service Worker。
@@ -267,7 +283,7 @@ class Session(DouyinRecovery, BrowserLifecycle, Accounting):
             try:
                 self.check_budget(required=0)
             except WorkerError as e:
-                if not self.budget_error or self.budget_error.kind not in ("login", "risk", "denied", "session"):
+                if not self.budget_error or self.budget_error.kind not in ("login", "risk", "denied", "remote_rate", "session"):
                     self.budget_error = e
                 self.pause(e.message, e.kind)
             self.save()
@@ -338,6 +354,7 @@ class Session(DouyinRecovery, BrowserLifecycle, Accounting):
         self.state["diagnostic"]["pages"] = pages
 
     async def resume(self, operation=None):
+        self.check_remote_wait()
         if self.busy:
             raise WorkerError("gap", "浏览器有在途任务")
         await self.login_state()
@@ -357,6 +374,10 @@ class Session(DouyinRecovery, BrowserLifecycle, Accounting):
             self.phase("wait_search_response")
         response = await pending.value
         self.page = response.frame.page
+        if response.status == 429 and response.headers.get("cf-mitigated") != "challenge":
+            raise remote_rate(response.headers)
+        if response.status == 403 and response.headers.get("cf-mitigated") != "challenge":
+            raise WorkerError("denied", "抖音网页拒绝请求（HTTP 403），原因待核查")
         if response.status in (401, 403, 412, 429):
             raise WorkerError("login" if response.status == 401 else "risk", "抖音拒绝浏览器搜索，请人工检查")
         if response.status != 200:
@@ -447,6 +468,7 @@ class Session(DouyinRecovery, BrowserLifecycle, Accounting):
         # 原生页面实测每屏会预取一页：首屏预留 2 次；筛选小红书预留 4 次，抖音加额外余量预留 6 次。
         # 这是动作前的保守检查；实际请求仍由 request_seen 被动逐条记账。
         self.check_budget(required=reserve)
+        check_memory()
         now = time.time()
         self.state["requests"] = [r for r in self.state["requests"] if r[1] > now - 86400]
         if any(r[0] == req.request_id for r in self.state["requests"]):
@@ -471,8 +493,13 @@ class Session(DouyinRecovery, BrowserLifecycle, Accounting):
                 self.save()
                 return result
         except WorkerError as e:
-            if e.kind in ("risk", "denied", "login", "parse", "ui", "network"):
+            if e.kind in ("risk", "denied", "remote_rate", "login", "parse", "ui", "network"):
                 self.pause(e.message, e.kind, operation=operation)
+                if e.kind == "remote_rate":
+                    self.record_remote_wait(e.fault)
+                if e.kind == "remote_rate" and e.fault and self.state.get("first_fault", {}).get("kind") == e.kind:
+                    self.state["first_fault"].update(e.fault)
+                    self.save()
             elif e.kind == "session" and self.browser_alive() and not self.state.get("start_failure"):
                 self.pause(e.message, e.kind)
             raise
@@ -493,7 +520,7 @@ class Session(DouyinRecovery, BrowserLifecycle, Accounting):
                 self.state["diagnostic"]["page_inspection"] = "unavailable"
             error = (WorkerError("risk", "专用浏览器出现验证界面，请人工处理") if verification else
                      self.budget_error or WorkerError("ui" if phase in ("wait_search_input", "fill_search_input", "open_filter", "select_filter", "submit_search") else "network", f"专用浏览器操作失败（{phase}，{type(e).__name__}），请检查页面控件或遮挡"))
-            if not self.browser_alive() and error.kind not in ("risk", "denied", "login"):
+            if not self.browser_alive() and error.kind not in ("risk", "denied", "remote_rate", "login"):
                 # 本次请求可能已发送，明确失败且不重放；下一条新任务才重建。
                 error = WorkerError("session", "任务途中专用 Chrome 已关闭或断开，本次中止；下次任务按需打开")
             else:

@@ -159,11 +159,15 @@ class QuoraSessionTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(WorkerError) as error: self.s.check_paused()
         self.assertEqual(error.exception.kind,'denied')
 
-    async def test_explicit_challenge_and_rate_response_remain_risk(self):
+    async def test_challenge_and_remote_rate_keep_both_operations_paused(self):
         request=SimpleNamespace(url='https://www.quora.com/graphql/gql_para_POST',resource_type='xhr',post_data='{}')
-        for status,headers in [(403,{'cf-mitigated':'challenge'}),(429,{})]:
+        for status,headers in [(429,{'retry-after':'120'}),(403,{'cf-mitigated':'challenge'})]:
             self.s.response_seen(SimpleNamespace(url=request.url,request=request,status=status,headers=headers))
-            self.assertEqual(self.s.state['reason_kind'],'risk')
+            self.assertEqual(self.s.state['reason_kind'], 'remote_rate' if status == 429 else 'risk')
+            for op in ('search', 'read'):
+                self.assertFalse(self.s.operation_status(op)['ok'])
+            if status == 429:
+                self.assertIn('retry_at', self.s.state['first_fault'])
 
     async def test_action_denial_stops_both_operations(self):
         self.s.perform_search=AsyncMock(side_effect=WorkerError('denied','HTTP 403'))
