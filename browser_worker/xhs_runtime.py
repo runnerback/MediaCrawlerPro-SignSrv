@@ -8,6 +8,7 @@ from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 from . import native, xhs
 from .models import WorkerError
 from .runtime import Session
+from .xhs_read_recovery import XhsReadRecovery
 
 LOGIN_STATE = """() => {
     const s=window.__INITIAL_STATE__, u=v=>v&&v.__v_isRef?v.value:v;
@@ -18,7 +19,7 @@ LOGIN_STATE = """() => {
 READ_QUEUE_TIMEOUT = 60
 
 
-class XhsSession(Session):
+class XhsSession(XhsReadRecovery, Session):
     platform = "xhs"
     cookie_origin = "https://www.xiaohongshu.com"
     session_cookie_names = ("web_session",)
@@ -28,6 +29,7 @@ class XhsSession(Session):
         self.read_lock = asyncio.Lock()
         self.read_queued = 0
         super().__init__(*args, **kwargs)
+        self.migrate_read_timeout()
 
     def status(self):
         return {**super().status(), "queued_reads": self.read_queued}
@@ -211,16 +213,30 @@ class XhsSession(Session):
 
     async def perform_read(self, req):
         await self.login_state()
-        self.phase("open_note")
-        link = self.page.locator(f'a.cover[href*="/{req.note_id}"]:not([aria-hidden="true"])')
-        if await link.count() == 1 and await link.is_visible():
-            await link.click(delay=100, timeout=5000)
-        else:
-            suffix = "?" + urlencode({"xsec_token": req.xsec_token, "xsec_source": "pc_search"}) if req.xsec_token else ""
+        # 每篇进入自己的完整详情页，不依赖当前搜索卡片、残留详情弹层或点击位置。
+        # 仍由原生网页发请求；只导航一次，不在超时后重复点击或换通道。
+        self.phase("navigate_note")
+        suffix = "?" + urlencode({"xsec_token": req.xsec_token, "xsec_source": "pc_search"}) if req.xsec_token else ""
+        try:
             response = await self.page.goto(f"https://www.xiaohongshu.com/explore/{req.note_id}" + suffix,
                                            wait_until="domcontentloaded", timeout=20000)
-            if response:
-                self.check_http(response)
+        except PlaywrightTimeoutError as error:
+            if self.budget_error:
+                raise self.budget_error
+            try:
+                await asyncio.wait_for(self.login_state(), 1)
+            except WorkerError as state_error:
+                if state_error.kind in ("risk", "login"):
+                    raise
+            except asyncio.TimeoutError:
+                pass
+            try:
+                await asyncio.wait_for(self.page_diagnostic(""), 1)
+            except Exception:
+                self.state["diagnostic"]["page_inspection"] = "unavailable"
+            raise WorkerError("network", "小红书详情页面加载超时（navigate_note），将短暂退避后恢复尝试") from error
+        if response:
+            self.check_http(response)
         self.phase("read_note")
         # 网页先把搜索卡片放进详情 map（已有 noteId，但 time=0、正文/图片未加载）。
         # 不能只等 id 出现，否则会把占位卡当成一篇空正文成功返回。
