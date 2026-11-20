@@ -4,6 +4,9 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from email.utils import formatdate
+from types import SimpleNamespace
+from urllib.parse import urlencode
 from unittest.mock import AsyncMock, patch
 from tornado.testing import AsyncHTTPTestCase
 
@@ -26,6 +29,60 @@ class DyRecoveryTests(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         await self.s.close()
         self.tmp.cleanup()
+
+    def manual_response(self):
+        fault_at = self.s.state["first_fault"]["at"]
+        clicked = fault_at * 1000 + 5
+        self.s.page = SimpleNamespace(url="https://www.douyin.com/search/test", main_frame=object(),
+                                      evaluate=AsyncMock(return_value=clicked))
+        url = "https://www.douyin.com/aweme/v1/web/general/search/stream/?" + urlencode(
+            {"keyword": "test", "filter_selected": '{"publish_time":7}'})
+        return SimpleNamespace(status=200, from_service_worker=False, headers={"date": formatdate(fault_at + 1, usegmt=True)},
+            request=SimpleNamespace(frame=self.s.page.main_frame, url=url, timing={"startTime": clicked + 2}),
+            body=AsyncMock(return_value=b'{"status_code":0,"data":[{"aweme_info":{"aweme_id":"1"}}]}'))
+
+    async def test_manual_result_needs_fresh_server_response_and_filter_click(self):
+        response = self.manual_response()
+        fault = self.s.state["first_fault"]
+        generation = self.s.state["fault_generation"]
+        for value in [0, fault["at"] * 1000 - 1]:
+            self.s.page.evaluate.return_value = value
+            await self.s.observe_manual_result(response, generation, fault["at"])
+            self.assertTrue(self.s.state["paused"])
+        response = self.manual_response()
+        response.headers["age"] = "100"
+        await self.s.observe_manual_result(response, generation, fault["at"])
+        self.assertTrue(self.s.state["paused"])
+        response.headers.pop("age")
+        await self.s.observe_manual_result(response, generation, fault["at"])
+        self.assertFalse(self.s.state["paused"])
+        self.assertEqual(self.s.state["dy_diagnosis"]["source"], "manual_search")
+        self.assertEqual(self.s.state["last_fault"], fault)
+
+    async def test_manual_proof_write_failure_preserves_original_guard(self):
+        response = self.manual_response()
+        fault = self.s.state["first_fault"]
+        with patch.object(self.s, "save", side_effect=OSError("offline")), self.assertLogs(level="ERROR"):
+            await self.s.observe_manual_result(response, self.s.state["fault_generation"], fault["at"])
+        self.assertTrue(self.s.state["paused"])
+        self.assertEqual(self.s.state["first_fault"], fault)
+
+    async def test_manual_empty_challenge_stale_or_other_channel_cannot_restore(self):
+        response = self.manual_response()
+        fault = self.s.state["first_fault"]
+        generation = self.s.state["fault_generation"]
+        for payload in [b'{"status_code":0,"data":[]}', b'{"search_nil_info":{"search_nil_type":"verify_check"}}']:
+            response.body.return_value = payload
+            await self.s.observe_manual_result(response, generation, fault["at"])
+            self.assertTrue(self.s.state["paused"])
+        response = self.manual_response()
+        for source, gen in [("http", generation), ("browser", generation - 1)]:
+            fault["source"] = source
+            await self.s.observe_manual_result(response, gen, fault["at"])
+            self.assertTrue(self.s.state["paused"])
+        self.s.login_state.side_effect = WorkerError("risk", "有可见验证")
+        await self.s.observe_manual_result(response, generation, fault["at"])
+        self.assertTrue(self.s.state["paused"])
 
     async def test_old_pause_cannot_be_relabelled_as_http_fault(self):
         original = dict(self.s.state['first_fault'])

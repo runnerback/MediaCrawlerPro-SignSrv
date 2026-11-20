@@ -64,6 +64,9 @@ class BrowserLifecycle:
             self.context.on("response", self.response_seen)
             self.context.on("requestfailed", self.request_failed)
         self.page = await self.context.new_page()
+        if self.platform == "dy":
+            from .douyin_recovery import MANUAL_FILTER_LISTENER
+            await self.page.add_init_script(MANUAL_FILTER_LISTENER)
         for old in self.context.pages:
             if old != self.page:
                 await old.close()

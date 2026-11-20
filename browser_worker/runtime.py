@@ -10,7 +10,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from . import VERSION, native
-from .douyin import FILTER_LABELS, matches, parse_response, any_search_params, content_search_params
+from .douyin import FILTER_LABELS, matches, parse_response, any_search_params, content_search_params, search_params
 from .models import WorkerError, validate_nas_proxy
 from .capacity import check_memory, remote_rate
 from .accounting import Accounting
@@ -185,7 +185,12 @@ class Session(DouyinRecovery, BrowserLifecycle, Accounting):
         # 兼容旧调用方：已有暂停不能被 HTTP 保护通知改写。
         if self.state.get("paused") and self.state.get("reason_kind") not in ("rate", "quota"):
             return self.status()
-        self.pause({"login": "HTTP 通道登录失效，请检查 CookieBridge，并确认专用会话", "risk": "HTTP 通道要求验证，所有通道暂停；不换通道重试", "session": "HTTP 调用方报告会话不可用"}[req.kind], req.kind, operation=req.operation, source="http")
+        reason = {"login": "HTTP 通道登录失效，请检查 CookieBridge，并确认专用会话",
+                  "risk": "HTTP 通道要求验证，所有通道暂停；不换通道重试",
+                  "session": "HTTP 调用方报告会话不可用"}[req.kind]
+        if req.kind == "risk" and req.cause == "verify_check":
+            reason = "抖音 HTTP 通道要求人工验证"
+        self.pause(reason, req.kind, operation=req.operation, source="http")
         return self.status()
 
     def status(self):
@@ -227,6 +232,10 @@ class Session(DouyinRecovery, BrowserLifecycle, Accounting):
         return "search" if any_search_params(request.url) is not None else "read"
 
     def response_seen(self, response):
+        if self._manual_search_fault() and search_params(response.url) is not None:
+            first = self.state["first_fault"]
+            if first.get("at"):
+                asyncio.create_task(self.observe_manual_result(response, self.state["fault_generation"], first["at"]))
         if self.active and response.request.resource_type == "document":
             u = urlsplit(response.url)
             documents = self.state.setdefault("diagnostic", {}).setdefault("documents", [])

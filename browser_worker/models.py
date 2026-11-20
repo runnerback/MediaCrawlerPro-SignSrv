@@ -45,6 +45,7 @@ class CostRequest(SessionRequest):
 class FaultRequest(SessionRequest):
     operation: Literal["search", "read"]
     kind: Literal["login", "risk", "session"]
+    cause: Literal["verify_check"] | None = None
     # 不接受调用方异常原文，避免 Cookie / 签名 URL 落盘。
 
 

@@ -1,11 +1,84 @@
-"""人工授权的一次性抖音搜索诊断；执行期间保持自动队列暂停。"""
+"""核对抖音人工筛选结果，并提供一次性人工诊断。"""
 import asyncio
+import logging
 import time
+import uuid
+from email.utils import parsedate_to_datetime
+from urllib.parse import unquote, urlsplit
 
+from .douyin import matches, parse_response, search_params
 from .models import WorkerError
 
 
+# 记录原工作页上「一周内」筛选的最近一次真实点击。仅存时间，页面跳转会清除。
+MANUAL_FILTER_LISTENER = """(() => {
+  let lastClick = 0;
+  document.addEventListener('click', event => {
+    if (event.isTrusted && event.composedPath().slice(0, 5).some(el =>
+        el instanceof Element && el.textContent.trim() === '一周内')) {
+      lastClick = performance.timeOrigin + event.timeStamp;
+    }
+  }, true);
+  Object.defineProperty(window, '__dyReportFilterClick', {get: () => lastClick});
+})()"""
+
+
 class DouyinRecovery:
+    def _manual_search_fault(self):
+        first = self.state.get("first_fault") or {}
+        return (self.platform == "dy" and not self.busy and self.state.get("paused")
+                and first.get("source") == "browser" and first.get("operation") == "search"
+                and first.get("kind") == self.state.get("reason_kind") == "risk"
+                and first.get("error") == self.state.get("reason") == "抖音搜索要求人工验证")
+
+    async def observe_manual_result(self, response, generation, fault_at):
+        # 只看暂停后在原工作页发起的一周筛选，不发请求。旧响应、预取及普通主页均不足以恢复。
+        def current():
+            return self._manual_search_fault() and self.state["fault_generation"] == generation
+
+        try:
+            if not current() or response.status != 200 or response.from_service_worker:
+                return
+            request = response.request
+            params = search_params(request.url) or {}
+            query = (params.get("keyword") or [""])[0]
+            started = request.timing["startTime"]
+            if (not query or not matches(request.url, query, 7) or request.frame != self.page.main_frame
+                    or started / 1000 < fault_at):
+                return
+            # 缓存命中不能证明服务端已恢复。请求与响应日期都必须属于本次故障之后。
+            date = response.headers.get("date")
+            if not date or parsedate_to_datetime(date).timestamp() < int(fault_at) or response.headers.get("age", "0") != "0":
+                return
+            async with asyncio.timeout(12):
+                clicked = await self.page.evaluate("() => window.__dyReportFilterClick || 0")
+                if not fault_at * 1000 < clicked <= started + 1 or started - clicked > 15000:
+                    return
+                result = parse_response(await response.body(), 20)
+                await self.login_state()
+            page_url = urlsplit(self.page.url)
+            if (not current() or not result["data"] or page_url.hostname != "www.douyin.com"
+                    or unquote(page_url.path).rstrip("/") != "/search/" + query
+                    or response.request.frame != self.page.main_frame):
+                return
+            self.check_remote_wait()
+            self.check_budget(0)
+        except Exception:
+            # 页面关闭、验证、空数据及协议异常都不能形成成功证明。
+            return
+
+        previous = self.state
+        proof = {"request_id": uuid.uuid4().hex, "source": "manual_search", "status": "passed",
+                 "restored": True, "finished_at": time.time(), "search_count": len(result["data"]), "publish_days": 7}
+        self.state = {**previous, "last_fault": previous["first_fault"], "paused": False, "reason_kind": "",
+                      "reason": "人工一周筛选已返回有效结果", "dy_diagnosis": proof}
+        del self.state["first_fault"]
+        try:
+            self.save()
+        except OSError:
+            self.state = previous
+            logging.getLogger(__name__).error("人工搜索恢复证明未能保存，抖音仍暂停")
+
     async def diagnose(self, req):
         self.check_remote_wait()
         if self.platform != "dy":
