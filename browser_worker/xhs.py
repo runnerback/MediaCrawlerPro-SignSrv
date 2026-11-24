@@ -5,7 +5,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from .models import WorkerError
 
-ADAPTER_VERSION = "xhs-web-search-20261116.1"
+ADAPTER_VERSION = "xhs-web-search-20261124.1"
 SEARCH_ENDPOINTS = {
     ("so.xiaohongshu.com", "/api/sns/web/v2/search/notes"),
     ("edith.xiaohongshu.com", "/api/sns/web/v1/search/notes"),
@@ -145,20 +145,27 @@ def parse_search(raw, limit=20):
     if not isinstance(payload.get("items"), list):
         raise WorkerError("parse", "小红书搜索缺少 items 列表")
     rows, seen = [], set()
+    skipped_cards = {}
     for item in payload["items"]:
         if not isinstance(item, dict):
             raise WorkerError("parse", "小红书搜索条目结构异常")
-        if item.get("model_type") == "hot_query":
+        kind = item.get("model_type")
+        if not isinstance(kind, str) or not kind.strip():
+            raise WorkerError("parse", "小红书搜索条目缺少有效的 model_type")
+        if kind != "note":
+            # 搜索只消费笔记，新增的展示卡无需逐个适配。诊断只保留固定类别的数量。
+            category = kind if kind in ("hot_query", "live_v2") else "other"
+            skipped_cards[category] = skipped_cards.get(category, 0) + 1
             continue
-        if item.get("model_type") != "note" or not NOTE_ID.fullmatch(str(item.get("id", ""))):
-            raise WorkerError("parse", "小红书搜索返回未适配的条目类型")
+        if not isinstance(item.get("id"), str) or not NOTE_ID.fullmatch(item["id"]):
+            raise WorkerError("parse", "小红书搜索笔记的 id 格式异常")
         if item["id"] in seen:
             continue
         seen.add(item["id"])
         rows.append({"id": item["id"], "model_type": "note", "xsec_token": str(item.get("xsec_token") or ""),
                      "note_card": clean_note(item.get("note_card"))})
     return {"status_code": 0, "data": rows[:limit], "has_more": bool(payload.get("has_more")),
-            "frames": 1, "adapter_version": ADAPTER_VERSION}
+            "frames": 1, "adapter_version": ADAPTER_VERSION, "skipped_cards": skipped_cards}
 
 
 def parse_detail(raw, note_id):

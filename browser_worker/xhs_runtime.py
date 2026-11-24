@@ -151,7 +151,10 @@ class XhsSession(XhsReadRecovery, Session):
         if len(raw) > 10 * 1024 * 1024:
             raise WorkerError("parse", "小红书搜索响应超过大小上限")
         try:
-            return xhs.parse_search(raw)
+            result = xhs.parse_search(raw)
+            pages = self.state["diagnostic"].setdefault("search_pages", {})
+            pages[str(days)] = {"notes": len(result["data"]), "skipped_cards": result["skipped_cards"]}
+            return result
         except WorkerError as error:
             if error.kind == "parse":
                 path = self.root / "last-parse-response.bin"

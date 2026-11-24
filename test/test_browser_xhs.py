@@ -49,14 +49,44 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(result["data"][0]["xsec_token"], "synthetic-link-token")
         self.assertNotIn("private", str(result))
 
+    def test_mixed_results_keep_all_notes_in_order_and_limit_after_skipping(self):
+        notes = [{"model_type": "note", "id": f"{n:024x}", "note_card": note()} for n in range(20)]
+        items = notes.copy()
+        items.insert(3, {"model_type": "live_v2", "id": "room-id", "live_card": {}})
+        items.insert(7, {"model_type": "hot_query"})
+        items.insert(17, {"model_type": "hot_query"})
+        items.insert(0, {"model_type": "future_card", "id": notes[0]["id"]})
+        raw = payload({"items": items, "has_more": True})
+        for limit in (5, 20):
+            with self.subTest(limit=limit):
+                result = xhs.parse_search(raw, limit)
+                self.assertEqual([row["id"] for row in result["data"]], [row["id"] for row in notes[:limit]])
+                self.assertEqual(result["skipped_cards"], {"live_v2": 1, "hot_query": 2, "other": 1})
+                self.assertTrue(result["has_more"])
+
+    def test_pages_without_notes(self):
+        for items in ([], [{"model_type": "live_v2"}], [{"model_type": "new-kind"}]):
+            with self.subTest(items=items):
+                result = xhs.parse_search(payload({"items": items}))
+                self.assertEqual(result["data"], [])
+                self.assertEqual(sum(result["skipped_cards"].values()), len(items))
+
+    def test_note_and_discriminator_drift_raise_even_on_mixed_pages(self):
+        for bad in (None, {}, {"model_type": []}, {"model_type": "  "},
+                    {"model_type": "note", "id": "invalid", "note_card": note()},
+                    {"model_type": "note", "id": NOTE_ID, "note_card": {}}):
+            with self.subTest(bad=bad), self.assertRaises(WorkerError) as error:
+                xhs.parse_search(payload({"items": [{"model_type": "live_v2"}, bad]}))
+            self.assertEqual(error.exception.kind, "parse")
+
     def test_risk_and_login_are_never_empty_success(self):
         for code, kind in ((300012, "risk"), (300013, "risk"), (300015, "risk"), (-100, "login"), (-510001, "unsupported")):
             with self.subTest(code=code), self.assertRaises(WorkerError) as e:
-                xhs.parse_search(json.dumps({"code": code, "success": False, "data": {}}))
+                xhs.parse_search(json.dumps({"code": code, "success": False, "data": {"items": [{"model_type": "live_v2"}]}}))
             self.assertEqual(e.exception.kind, kind)
 
     def test_drift_and_malformed_nested_fields_fail_explicitly(self):
-        for raw in (b"<html/>", b"{}", payload({"items": {}}), payload({"items": [{"model_type": "new-kind"}]})):
+        for raw in (b"<html/>", b"{}", payload({"items": {}})):
             with self.assertRaises(WorkerError) as e:
                 xhs.parse_search(raw)
             self.assertEqual(e.exception.kind, "parse")
