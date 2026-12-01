@@ -97,6 +97,49 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(WorkerError): await self.s.resume()
         self.assertTrue(self.s.state['paused'])
 
+    async def test_operator_can_confirm_within_the_same_diagnosis(self):
+        result = await self.s.diagnose(self.req.model_copy(update={'restore_on_success': True}))
+        self.assertTrue(result['restored'])
+        self.assertFalse(self.s.state['paused'])
+        self.assertFalse(self.s.busy)
+        self.assertEqual(self.s.state['quora_auxiliary_policy']['diagnosis_id'], self.req.request_id)
+        self.s.perform_search.assert_awaited_once()
+        self.s.perform_read.assert_awaited_once()
+
+    async def test_one_step_stops_on_any_new_auxiliary_refusal_including_during_confirmation(self):
+        for when in ('search', 'confirm'):
+            with self.subTest(when=when):
+                async def login():
+                    if when == 'confirm' and self.s.recovery_proof:
+                        refusal(self.s)
+
+                async def search(_):
+                    if when == 'search':
+                        refusal(self.s)
+                    return {'data': [{'id':'answer-1','url':URL}]}
+
+                self.s.login_state.side_effect = login
+                self.s.perform_search.side_effect = search
+                self.s.perform_read.reset_mock()
+                req = self.req.model_copy(update={'restore_on_success':True, 'request_id':'recover-' + when})
+                with self.assertRaisesRegex(WorkerError, '403'):
+                    await self.s.diagnose(req)
+                self.assertTrue(self.s.state['paused'])
+                self.assertIsNone(self.s.recovery_proof)
+                self.assertEqual(self.s.state['quora_diagnosis']['status'], 'failed')
+                if when == 'search':
+                    self.s.perform_read.assert_not_awaited()
+
+    async def test_one_step_does_not_confirm_rate_limited_document(self):
+        async def read(_):
+            self.s.state['diagnostic']['documents'] = [{'host':'www.quora.com', 'status':429}]
+            return {'content':{'id':'answer-1','body':'完整正文','body_complete':True}}
+        self.s.perform_read.side_effect = read
+        with self.assertRaisesRegex(WorkerError, '429'):
+            await self.s.diagnose(self.req.model_copy(update={'restore_on_success':True}))
+        self.assertTrue(self.s.state['paused'])
+        self.assertIsNone(self.s.recovery_proof)
+
     async def test_pending_confirmation_tolerates_same_auxiliary_only(self):
         await self.s.diagnose(self.req)
         refusal(self.s)

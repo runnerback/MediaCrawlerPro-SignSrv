@@ -80,6 +80,7 @@ class QuoraDiagnoseRequest(SearchRequest):
     confirmed: Literal[True]
     publish_days: Literal[7] = 7
     limit: Literal[5] = 5
+    restore_on_success: bool = False
 
 
 class DyDiagnoseRequest(SearchRequest):

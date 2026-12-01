@@ -1,8 +1,16 @@
 # Quora 浏览器与资讯流水线
 
-- 文档版本：v1.5；更新时间：2026-11-18。
-- 当前生产共享 worker 0.9.3，Quora 行为沿用 0.9.2；协议仍为 `/browser/v1`。Quora 恢复功能的发布基线为 Python v2.40 / ECS v3.779，后续版本见各仓库指引。
+- 文档版本：v1.6；更新时间：2026-12-01。
+- Quora worker 0.9.9 在 0.9.2 的运维诊断上增加显式的一步恢复；协议仍为 `/browser/v1`。Quora 恢复功能的发布基线为 Python v2.40 / ECS v3.779，后续版本见各仓库指引。
 - 发布状态：Ubuntu、Bridge、ECS 后端与客户端已部署；0.9.2 Quora 发布未修改 Bridge／前端。Quora 诊断通过并已恢复，ECS 搜索和非缓存正文读取通过；0.9.0 按需启动见 [生命周期记录](browser-lifecycle.md)。生产模型报告、Obsidian 与三渠道分发已有两篇实际产物，见文末 2026-11-18 核查；完整多日定时稳定性继续观察。开发清单见 [工作区接入清单](../../docs/quora-integration.md)。
+
+## 一步恢复 Quora（0.9.9）
+
+运维收到明确恢复指令时，在工作机运行 `ssh ubuntu /data/drive-qa/dsh-qa/tools/recover-quora`。Bridge 先读本机 worker 状态。会话暂停时调用 `session/diagnose` 并传 `restore_on_success=true`，用原会话搜索并读取第一条完整正文，在同一操作内检查登录与恢复凭据并确认。出现新的 Quora 拒绝响应、可见验证或限流时保留暂停，输出具体原因。会话已正常时跳过诊断。最后经 ECS 的业务入口复核搜索、详情与两项冷却。各自动监控只记录结果；这个命令仅供运维。
+
+`python -m browser_worker.control diagnose --platform quora --query 'Tesla FSD' --restore-on-success` 可在 worker 运维环境执行本机步骤。省略开关仍然只诊断。飞书按真实定时轮次汇总同一暂停挡住的关键词检索数，按故障与北京时间日期去重。
+
+2026-12-01 16:17（北京时间），Quora worker 0.9.9、Bridge 运维命令与 ECS v3.836 已部署。生产会话当时处于待命状态，新命令直接完成 ECS 搜索、详情和冷却状态复核。暂停后的确认、拒绝时保留暂停和卡片去重使用离线用例验收。
 
 ## 恢复诊断与辅助请求隔离（0.9.2，已部署）
 

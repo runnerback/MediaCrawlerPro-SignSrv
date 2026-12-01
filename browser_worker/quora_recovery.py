@@ -28,6 +28,16 @@ class QuoraRecovery:
     def diagnostic_checkpoint(self):
         if self.budget_error:
             raise self.budget_error
+        attempt = self.state.get("quora_diagnosis") or {}
+        if self.diagnostic_active and attempt.get("restore_on_success"):
+            for refusal in reversed(self.state.get("quora_refusals", [])):
+                if refusal["at"] >= attempt["started_at"]:
+                    raise WorkerError(refusal["kind"], self.refusal_message(refusal))
+            for doc in self.state.get("diagnostic", {}).get("documents", []):
+                host = doc.get("host", "")
+                if (host == "quora.com" or host.endswith(".quora.com")) and doc.get("status") in (401, 403, 429):
+                    kind = {401: "login", 403: "denied", 429: "remote_rate"}[doc["status"]]
+                    raise WorkerError(kind, f"Quora 页面返回 HTTP {doc['status']}，保持暂停")
         self.check_budget(0)
 
     async def diagnostic_step(self, operation, action):
@@ -66,7 +76,8 @@ class QuoraRecovery:
         self.busy = self.active = self.diagnostic_active = True
         self.budget_error = None
         self.state["diagnostic"] = {"phase": "recovery_start", "search_requests": 0}
-        report = {"request_id": req.request_id, "started_at": now, "status": "running"}
+        report = {"request_id": req.request_id, "started_at": now, "status": "running",
+                  "restore_on_success": req.restore_on_success}
         self.state["quora_diagnosis"] = report
         self.save()
         try:
@@ -94,6 +105,9 @@ class QuoraRecovery:
                               images=len(content.get("images", [])), body_complete=True, visible_verification=False,
                               finished_at=time.time(), fatal_generation=self.fatal_generation)
                 self.recovery_proof = dict(report)
+                if req.restore_on_success:
+                    await self._confirm_recovery()
+                    report["restored"] = True
                 return report
         except asyncio.CancelledError:
             report.update(status="cancelled", error="诊断调用取消或断开，保持暂停")
@@ -102,18 +116,19 @@ class QuoraRecovery:
             raise
         except WorkerError as error:
             report.update(status="failed", kind=error.kind, error=error.message)
+            self.recovery_proof = None
             self.pause(error.message, error.kind)
             raise
         except Exception as error:
+            self.recovery_proof = None
             report.update(status="failed", kind="network", error=f"Quora 诊断失败（{type(error).__name__}），保持暂停")
             self.pause(report["error"], "network")
             raise WorkerError("network", report["error"]) from error
         finally:
-            report.setdefault("finished_at", time.time())
+            report["finished_at"] = time.time()
             report["refusals"] = [r for r in self.state.get("quora_refusals", []) if r["at"] >= now]
             report["documents"] = self.state.get("diagnostic", {}).get("documents", [])
             self.state["quora_diagnosis"] = report
-            # 从未清除暂停，异常／取消也不允许自动队列恢复。
             self.active = self.busy = self.diagnostic_active = False
             self.active_operation = None
             self.save()
@@ -125,6 +140,10 @@ class QuoraRecovery:
             return await super().resume(operation)
         if self.busy:
             raise WorkerError("gap", "Quora 诊断或任务仍在执行")
+        await self._confirm_recovery()
+        return self.status()
+
+    async def _confirm_recovery(self):
         if not self.recovery_proof_valid():
             raise WorkerError("session", "Quora 需先完成一次性搜索与完整正文诊断；仅登录成功不能解除暂停")
         await self.login_state()
@@ -136,4 +155,3 @@ class QuoraRecovery:
         self.state.update(paused=False, reason_kind="", reason="搜索及完整正文诊断通过，已确认恢复")
         self.state.pop("quora_fault", None)
         self.save()
-        return self.status()
