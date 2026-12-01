@@ -2,6 +2,7 @@
 import asyncio
 import json
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from email.utils import formatdate
@@ -11,7 +12,7 @@ from unittest.mock import AsyncMock, patch
 from tornado.testing import AsyncHTTPTestCase
 
 from browser_worker.__main__ import application
-from browser_worker.models import CostRequest, DyDiagnoseRequest, FaultRequest, WorkerError
+from browser_worker.models import CostRequest, DyDiagnoseRequest, FaultRequest, SearchRequest, WorkerError
 from browser_worker.runtime import Session
 
 
@@ -20,6 +21,9 @@ class DyRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.s = Session(Path(self.tmp.name), nas_proxy="http://localhost:7899")
         self.s.pause("抖音搜索要求人工验证", "risk", operation="search")
+        self.s.state["first_fault"]["at"] -= 2
+        self.s.state["fault_changed_at"] = self.s.state["first_fault"]["at"]
+        self.s.save()
         self.s.browser_alive = lambda: True
         self.s.activate_page = AsyncMock()
         self.s.login_state = AsyncMock(return_value={"logged_in": True})
@@ -30,14 +34,14 @@ class DyRecoveryTests(unittest.IsolatedAsyncioTestCase):
         await self.s.close()
         self.tmp.cleanup()
 
-    def manual_response(self):
+    def manual_response(self, days=7):
         fault_at = self.s.state["first_fault"]["at"]
         clicked = fault_at * 1000 + 5
         self.s.page = SimpleNamespace(url="https://www.douyin.com/search/test", main_frame=object(),
                                       evaluate=AsyncMock(return_value=clicked))
         url = "https://www.douyin.com/aweme/v1/web/general/search/stream/?" + urlencode(
-            {"keyword": "test", "filter_selected": '{"publish_time":7}'})
-        return SimpleNamespace(status=200, from_service_worker=False, headers={"date": formatdate(fault_at + 1, usegmt=True)},
+            {"keyword": "test", "filter_selected": json.dumps({"publish_time": days})})
+        return SimpleNamespace(url=url, status=200, from_service_worker=False, headers={"date": formatdate(fault_at + 1, usegmt=True), "cache-control": "no-store"},
             request=SimpleNamespace(frame=self.s.page.main_frame, url=url, timing={"startTime": clicked + 2}),
             body=AsyncMock(return_value=b'{"status_code":0,"data":[{"aweme_info":{"aweme_id":"1"}}]}'))
 
@@ -123,6 +127,7 @@ class DyRecoveryTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_verify_empty_and_disconnect_never_restore_or_repeat(self):
         for effect in [WorkerError('risk', '仍需验证'), {'status_code': 0, 'data': []}, ConnectionError('secret url')]:
+            self.s.pause("抖音搜索要求人工验证", "risk", operation="search")
             self.s.state['requests'] = []
             self.s.perform_search = AsyncMock(**({'return_value': effect} if isinstance(effect, dict) else {'side_effect': effect}))
             with patch('browser_worker.douyin_recovery.asyncio.sleep', AsyncMock()):
@@ -133,6 +138,90 @@ class DyRecoveryTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn('secret', str(self.s.state['dy_diagnosis']))
             with self.assertRaises(WorkerError): await self.s.diagnose(self.req)
             self.s.perform_search.assert_awaited_once()
+
+    async def test_default_diagnosis_restores_but_explicit_probe_only_cannot_be_replayed(self):
+        self.s.perform_search = AsyncMock(return_value={"status_code": 0, "data": [{"id": "1"}]})
+        self.s.state["operations"]["read"] = {"paused": True, "kind": "ui", "at": time.time()}
+        probe = self.req.model_copy(update={"restore_on_success": False})
+        with patch("browser_worker.douyin_recovery.asyncio.sleep", AsyncMock()):
+            check = await self.s.diagnose(probe)
+            self.assertFalse(check["restored"])
+            self.assertTrue(self.s.state["paused"])
+            with self.assertRaises(WorkerError):
+                await self.s.diagnose(self.req)
+            default = DyDiagnoseRequest(confirmed=True, query="测试", request_id="new-diagnosis")
+            proof = await self.s.diagnose(default)
+        self.assertTrue(proof["restored"])
+        self.assertEqual((proof["operation"], proof["channel"], proof["fault_at"]),
+                         ("search", "browser", self.s.state["last_fault"]["at"]))
+        self.assertTrue(self.s.state["operations"]["read"]["paused"])
+        self.assertEqual(self.s.perform_search.await_count, 2)
+
+    async def test_cached_response_and_request_before_this_diagnosis_are_not_evidence(self):
+        response = self.manual_response()
+        start = response.request.timing["startTime"] / 1000
+        self.assertFalse(await self.s._fresh_response(response, start+1))
+        response.from_service_worker = True
+        self.assertFalse(await self.s._fresh_response(response, start-1))
+        response.from_service_worker = False
+        response.headers["date"] = formatdate(start-30, usegmt=True)
+        self.assertFalse(await self.s._fresh_response(response, start-1))
+        response.headers.update(date=formatdate(start, usegmt=True), **{"cache-control": "max-age=30"})
+        response.finished = AsyncMock()
+        response.request.frame = SimpleNamespace(evaluate=AsyncMock(return_value=False))
+        self.assertFalse(await self.s._fresh_response(response, start-1))
+        response.request.frame.evaluate.return_value = True
+        self.assertTrue(await self.s._fresh_response(response, start-1))
+
+    async def test_business_search_reuses_current_result_only_after_fresh_original_page_signal(self):
+        req = SearchRequest(query="业务词", publish_days=7, request_id="business-query", limit=1)
+        self.s.perform_search = AsyncMock(return_value={"status_code": 0, "data": [{"id": "a"}, {"id": "b"}]})
+        with self.assertRaises(WorkerError):
+            await self.s.search(req)
+        self.s.perform_search.assert_not_awaited()
+        response = self.manual_response(days=0)
+        fault = self.s.state["first_fault"]
+        with patch("time.time", return_value=fault["at"]+1):
+            await self.s.observe_manual_result(response, self.s.state["fault_generation"], fault["at"])
+            self.assertTrue(self.s.state["paused"])
+            with patch("browser_worker.douyin_recovery.asyncio.sleep", AsyncMock()):
+                result = await self.s.search(req)
+        self.assertEqual(result["data"], [{"id": "a"}])
+        self.s.perform_search.assert_awaited_once()
+        proof = self.s.state["dy_diagnosis"]
+        self.assertEqual((proof["source"], proof["request_id"]), ("business_search", req.request_id))
+        self.assertFalse(self.s.state["paused"])
+        self.assertIsNone(self.s.dy_search_hint)
+
+    async def test_other_fault_manual_hold_and_new_refusal_keep_pause(self):
+        self.s.perform_search = AsyncMock()
+        self.s.state["first_fault"]["source"] = "http"
+        with self.assertRaises(WorkerError):
+            await self.s.diagnose(self.req)
+        self.s.state["first_fault"]["source"] = "browser"
+        self.s.pause("人工对照结束，保持暂停", "session")
+        with self.assertRaises(WorkerError):
+            await self.s.diagnose(self.req)
+        self.s.perform_search.assert_not_awaited()
+        self.s.pause("抖音搜索要求人工验证", "risk", operation="search")
+        response = self.manual_response(days=0)
+        response.status = 429
+        response.headers["retry-after"] = "120"
+        self.s.dy_search_hint = (self.s.state["fault_generation"], time.time(), self.s.page)
+        self.s.response_seen(response)
+        self.assertIsNone(self.s.dy_search_hint)
+        self.assertGreater(self.s.state["remote_wait_until"], time.time())
+        self.assertTrue(self.s.state["paused"])
+
+    async def test_manual_hold_survives_a_new_verification_and_restart(self):
+        self.s.pause("人工对照结束，保持暂停，等待确认下一步", source="manual")
+        self.s.pause("抖音搜索要求人工验证", "risk", operation="search")
+        await self.s.close()
+        self.s = Session(Path(self.tmp.name), nas_proxy="http://localhost:7899")
+        self.s.perform_search = AsyncMock()
+        with self.assertRaises(WorkerError):
+            await self.s.diagnose(self.req)
+        self.s.perform_search.assert_not_awaited()
 
     async def test_budget_busy_and_unconfirmed_do_not_send_search(self):
         self.s.perform_search = AsyncMock()

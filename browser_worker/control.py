@@ -13,7 +13,10 @@ async def main():
     parser.add_argument("action", choices=["status", "open", "resume", "probe", "observe", "diagnose"])
     parser.add_argument("--query", default="智驾 发布会")
     parser.add_argument("--days", type=int, choices=[0, 1, 7, 180], default=7)
-    parser.add_argument("--restore-on-success", action="store_true", help="诊断通过后立即确认恢复")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--restore-on-success", dest="restore", action="store_true", help="诊断通过后确认恢复")
+    mode.add_argument("--probe-only", dest="restore", action="store_false", help="仅检查，保留暂停")
+    parser.set_defaults(restore=None)
     parser.add_argument("--platform", choices=["dy", "xhs", "quora"], default=os.getenv("BROWSER_WORKER_PLATFORM", "dy"))
     args = parser.parse_args()
     token = os.environ["BROWSER_WORKER_TOKEN"]
@@ -21,8 +24,8 @@ async def main():
         parser.error("Quora 使用网页 SSR，不支持旧响应观察模式")
     if args.action == "diagnose" and args.platform not in ("dy", "quora"):
         parser.error("一次性诊断仅用于抖音或 Quora")
-    if args.restore_on_success and args.action != "diagnose":
-        parser.error("--restore-on-success 仅用于 diagnose")
+    if args.restore is not None and args.action != "diagnose":
+        parser.error("恢复选项仅用于 diagnose")
     port = {"dy": 8992, "xhs": 8994, "quora": 8996}[args.platform]
     base = f"http://127.0.0.1:{port}/browser/v1"
     async with httpx.AsyncClient(timeout=180 if args.action == "diagnose" else 65 if args.action == "observe" else 45, trust_env=False) as c:
@@ -35,8 +38,8 @@ async def main():
         elif args.action == "diagnose":
             body = {"platform": args.platform, "confirmed": True,
                     "request_id": uuid.uuid4().hex, "query": args.query, "publish_days": 7, "limit": 5}
-            if args.platform == "dy" or args.restore_on_success:
-                body["restore_on_success"] = args.restore_on_success
+            if args.restore is not None:
+                body["restore_on_success"] = args.restore
             r = await c.post(base + "/session/diagnose", headers=headers, json=body)
         else:
             body = {"platform": args.platform}

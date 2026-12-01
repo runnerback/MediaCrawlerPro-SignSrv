@@ -26,6 +26,7 @@ class Session(DouyinRecovery, BrowserLifecycle, Accounting):
 
     def __init__(self, root: Path, *, nas_proxy, daily_limit=None, window_limit=None):
         self.nas_proxy = validate_nas_proxy(nas_proxy)
+        self.dy_search_hint = None
         self.root = root
         root.mkdir(parents=True, exist_ok=True, mode=0o700)
         os.chmod(root, 0o700)
@@ -46,6 +47,8 @@ class Session(DouyinRecovery, BrowserLifecycle, Accounting):
                 self.state.update(paused=False, reason_kind="", reason="旧搜索控件故障已隔离")
         if self.state.get("paused"):
             self.state.setdefault("reason_kind", "session")
+            if self.platform == "dy" and self.state.get("reason") == "人工对照结束，保持暂停，等待确认下一步":
+                self.state["dy_manual_hold"] = True
         if not self.state.get("paused") or (self.state.get("reason_kind") == "session" and self.state.get("reason") in LEGACY_IDLE_REASONS):
             self.state.update(paused=False, reason_kind="", reason="浏览器按需启动，等待任务")
         if self.state.get("paused"):
@@ -72,6 +75,8 @@ class Session(DouyinRecovery, BrowserLifecycle, Accounting):
         temp.replace(self.file)
 
     def pause(self, reason, kind="session", operation=None, *, source="browser"):
+        if self.platform == "dy" and source == "manual":
+            self.state["dy_manual_hold"] = True
         # 后台请求超出本地预算不能覆盖登录／验证等会话暂停，否则窗口到期会误恢复。
         if kind in ("rate", "quota") and self.state.get("paused") and self.state.get("reason_kind") not in ("rate", "quota"):
             return
@@ -90,6 +95,7 @@ class Session(DouyinRecovery, BrowserLifecycle, Accounting):
                 "at": None if existing else time.time(),
             }
         self.state["fault_generation"] = self.state.get("fault_generation", 0) + 1
+        self.state["fault_changed_at"] = time.time()
         self.state.update(paused=True, reason=reason, reason_kind=kind)
         self.save()
 
@@ -211,6 +217,8 @@ class Session(DouyinRecovery, BrowserLifecycle, Accounting):
                 "budget": self.costs(),
                 "diagnostic": self.state.get("diagnostic", {}),
                 "first_fault": self.state.get("first_fault") if self.state.get("paused") else None,
+                "fault_generation": self.state.get("fault_generation", 0),
+                "fault_changed_at": self.state.get("fault_changed_at") if self.state["paused"] else None,
                 "recovery": self.state.get("dy_diagnosis") if self.platform == "dy" else None}
 
     def phase(self, name):
@@ -232,7 +240,18 @@ class Session(DouyinRecovery, BrowserLifecycle, Accounting):
         return "search" if any_search_params(request.url) is not None else "read"
 
     def response_seen(self, response):
-        if self._manual_search_fault() and search_params(response.url) is not None:
+        if self.platform == "dy" and self.state.get("paused") and search_params(response.url) is not None:
+            refused = response.status in (401, 403, 412, 429) or response.headers.get("cf-mitigated") == "challenge"
+            if refused and self.page and response.request.frame == self.page.main_frame:
+                self.dy_search_hint = None
+                kind = {401: "login", 403: "denied", 429: "remote_rate"}.get(response.status, "risk")
+                error = remote_rate(response.headers) if kind == "remote_rate" else WorkerError(kind, "抖音搜索收到新的拒绝或验证")
+                if self.busy:
+                    self.budget_error = error
+                self.pause(error.message, error.kind, operation="search")
+                if error.kind == "remote_rate":
+                    self.record_remote_wait(error.fault)
+        if not self.busy and self._dy_search_fault() and search_params(response.url) is not None:
             first = self.state["first_fault"]
             if first.get("at"):
                 asyncio.create_task(self.observe_manual_result(response, self.state["fault_generation"], first["at"]))
@@ -372,17 +391,22 @@ class Session(DouyinRecovery, BrowserLifecycle, Accounting):
             self.state["operations"].pop(operation, None)
         else:
             self.state["last_fault"] = self.state.pop("first_fault", None)
+            self.state.pop("dy_manual_hold", None)
             self.state.update(paused=False, reason_kind="", reason="会话已确认；操作暂停需分别确认恢复")
         self.save()
         return self.status()
 
     async def capture(self, action, query, days, timeout_ms=30000):
         # 页面可能打开结果页新标签，捕获整个专用 context 的响应。
+        started = time.time()
+        origin = self.page
         async with self.context.expect_event("response", predicate=lambda r: matches(r.url, query, days), timeout=timeout_ms) as pending:
             await action()
             self.phase("wait_search_response")
         response = await pending.value
-        self.page = response.frame.page
+        page = response.frame.page
+        if response.headers.get("cf-mitigated") == "challenge":
+            raise WorkerError("risk", "抖音搜索返回验证页面，请人工检查")
         if response.status == 429 and response.headers.get("cf-mitigated") != "challenge":
             raise remote_rate(response.headers)
         if response.status == 403 and response.headers.get("cf-mitigated") != "challenge":
@@ -391,6 +415,11 @@ class Session(DouyinRecovery, BrowserLifecycle, Accounting):
             raise WorkerError("login" if response.status == 401 else "risk", "抖音拒绝浏览器搜索，请人工检查")
         if response.status != 200:
             raise WorkerError("network", "抖音搜索 HTTP 响应异常")
+        if self.platform == "dy" and self.state.get("dy_diagnosis", {}).get("status") == "running":
+            if (response.frame != page.main_frame or not await self._fresh_response(response, started)
+                    or (page != origin and await page.opener() != origin)):
+                raise WorkerError("gap", "本次诊断未取得原工作页发起的新鲜响应，保持暂停", blocked=True)
+        self.page = page
         raw = await response.body()
         self.state["diagnostic"]["response"] = {"bytes": len(raw), "content_type": response.headers.get("content-type", "")}
         if len(raw) > 10 * 1024 * 1024:
@@ -441,7 +470,7 @@ class Session(DouyinRecovery, BrowserLifecycle, Accounting):
             raise WorkerError("network", "人工观察窗口内未捕获目标搜索响应；浏览器未被拦截") from e
         finally:
             self.active, self.busy = False, False
-            self.pause("人工对照结束，保持暂停，等待确认下一步")
+            self.pause("人工对照结束，保持暂停，等待确认下一步", source="manual")
 
     async def perform_search(self, req):
         # 通过页面搜索框提交，不直接跳结果 URL（后者可能是服务端首屏渲染）。
@@ -466,7 +495,10 @@ class Session(DouyinRecovery, BrowserLifecycle, Accounting):
         return result
 
     async def search(self, req):
-        result = await self.run_action(req, lambda: self.perform_search(req), reserve=(6 if self.platform == "dy" else 4) if req.publish_days else 2)
+        if self.platform == "dy" and self.can_verify_dy_business_search(req):
+            result = await self.verify_dy_business_search(req)
+        else:
+            result = await self.run_action(req, lambda: self.perform_search(req), reserve=(6 if self.platform == "dy" else 4) if req.publish_days else 2)
         result["data"] = result["data"][:req.limit]
         return result
 

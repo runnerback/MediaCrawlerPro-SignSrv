@@ -87,7 +87,7 @@ class DyDiagnoseRequest(SearchRequest):
     platform: Literal["dy"] = "dy"
     confirmed: Literal[True]
     publish_days: Literal[7] = 7
-    restore_on_success: bool = False
+    restore_on_success: bool = True
 
 
 class ReadRequest(StrictModel):
