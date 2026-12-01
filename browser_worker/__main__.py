@@ -49,6 +49,9 @@ class Handler(tornado.web.RequestHandler):
             elif action == "session/resume":
                 req = validate(ResumeRequest)
                 coro = session.resume(operation=req.operation)
+            elif action == "session/check-recovery" and session.platform == "quora":
+                validate(SessionRequest)
+                coro = session.check_recovery()
             elif action == "session/diagnose":
                 req = validate(DyDiagnoseRequest if session.platform == "dy" else QuoraDiagnoseRequest)
                 coro = session.diagnose(req)

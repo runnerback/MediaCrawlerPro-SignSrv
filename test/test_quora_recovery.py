@@ -212,6 +212,103 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.s.state['paused'])
 
 
+    def daytime(self):
+        clock = patch('browser_worker.quora_watch.datetime')
+        local = clock.start().fromtimestamp.return_value
+        local.hour = 12
+        self.addCleanup(clock.stop)
+        return local
+
+    async def test_watch_gates_real_demand_daylight_and_protected_session(self):
+        clock = self.daytime()
+        async def state():
+            return (await self.s.check_recovery())['state']
+        self.assertEqual(await state(), 'outside_window_or_no_demand')
+        self.s.note_business_request()
+        self.assertEqual(await state(), 'await_new_page')
+        clock.hour = 23
+        self.s.quora_page_ok_at = time.time()
+        self.assertEqual(await state(), 'outside_window_or_no_demand')
+        clock.hour = 12
+        self.s.state['remote_wait_until'] = time.time() + 600
+        self.assertEqual(await state(), 'platform_wait')
+        self.s.perform_search.assert_not_awaited()
+        self.s.state.pop('remote_wait_until')
+        self.s.pause('已出现新的拒绝', 'denied')
+        self.assertEqual(await state(), 'await_new_page')
+        self.s.page = SimpleNamespace(main_frame=object())
+        request = SimpleNamespace(url=URL, resource_type='document', frame=object())
+        response = SimpleNamespace(url=URL, request=request, status=200, headers={})
+        self.s.response_seen(response)
+        self.assertEqual(await state(), 'await_new_page')
+        request.frame = self.s.page.main_frame
+        self.s.response_seen(response)
+        self.assertEqual(await state(), 'restored')
+        self.assertNotIn('quora_auxiliary_policy', self.s.state)
+        status = await self.s.check_recovery()
+        self.assertEqual(status['verified_id'], self.s.state['quora_diagnosis']['request_id'])
+        self.s.perform_search.assert_awaited_once()
+        self.s.perform_read.assert_awaited_once()
+
+    async def test_watch_network_operation_waits_and_clears_only_proven_fault(self):
+        self.daytime()
+        self.s.state.update(paused=False, reason_kind='')
+        self.s.state.pop('quora_protection_at')
+        self.s.pause('network timeout', 'network', operation='read')
+        self.s.note_business_request()
+        self.assertEqual((await self.s.check_recovery())['state'], 'backoff')
+        self.s.state['operations']['read']['at'] -= 1801
+        self.s.busy = True
+        self.assertEqual((await self.s.check_recovery())['state'], 'busy')
+        self.s.busy = False
+        self.assertEqual((await self.s.check_recovery())['state'], 'restored')
+        self.assertTrue(self.s.operation_status('read')['ok'])
+
+    async def test_watch_does_not_forget_new_challenge_or_retry_after_restart(self):
+        self.daytime()
+        self.s.note_business_request()
+        self.s.quora_page_ok_at = time.time()
+        async def failed(_):
+            refusal(self.s, 'AnswerPageQuery')
+            return {'data': [{'id': 'answer-1', 'url': URL}]}
+        self.s.perform_search.side_effect = failed
+        with self.assertRaises(WorkerError):
+            await self.s.check_recovery()
+        self.s.perform_read.assert_not_awaited()
+        self.assertEqual((await self.s.check_recovery())['state'], 'backoff')
+        await self.s.close()
+        self.s = QuoraSession(Path(self.temp.name), nas_proxy='http://localhost:7899')
+        self.assertEqual((await self.s.check_recovery())['state'], 'backoff')
+        self.s.state['quora_auto_attempt_at'] -= 21601
+        self.assertEqual((await self.s.check_recovery())['state'], 'await_new_page')
+
+    async def test_watch_accepts_only_a_clean_fresh_existing_proof(self):
+        self.daytime()
+        self.s.note_business_request()
+        await self.s.diagnose(self.req)
+        self.assertEqual((await self.s.check_recovery())['state'], 'restored')
+        self.s.perform_search.assert_awaited_once()
+        refusal(self.s)
+        async def search(_):
+            refusal(self.s)
+            return {'data': [{'id': 'answer-1', 'url': URL}]}
+        self.s.perform_search.side_effect = search
+        await self.s.diagnose(self.req.model_copy(update={'request_id': 'second-diagnosis'}))
+        self.assertEqual((await self.s.check_recovery())['state'], 'proof_invalid')
+        self.assertTrue(self.s.state['paused'])
+
+    async def test_watch_honors_quora_rate_header_even_with_challenge(self):
+        self.daytime()
+        self.s.note_business_request()
+        request = SimpleNamespace(url='https://www.quora.com/graphql/gql_para_POST', resource_type='xhr', post_data='{}')
+        self.s.response_seen(SimpleNamespace(url=request.url, request=request, status=429,
+                            headers={'retry-after':'7200', 'cf-mitigated':'challenge'}))
+        self.s.quora_page_ok_at = time.time()
+        self.assertEqual((await self.s.check_recovery())['state'], 'platform_wait')
+        self.assertGreater(self.s.state['remote_wait_until'], time.time() + 7100)
+        self.s.perform_search.assert_not_awaited()
+
+
 class ApiTests(AsyncHTTPTestCase):
     def get_app(self):
         self.session=SimpleNamespace(platform='quora',diagnose=AsyncMock(return_value={'status':'passed'}))

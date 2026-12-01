@@ -6,6 +6,7 @@ import time
 from urllib.parse import urlencode, urlsplit, parse_qs
 
 from . import quora
+from .quora_watch import QuoraWatch, PROTECTED
 from .capacity import remote_rate
 from .models import WorkerError
 from .runtime import Session
@@ -19,11 +20,12 @@ PAGE_STATE = """() => ({
 })"""
 
 
-class QuoraSession(QuoraRecovery, Session):
+class QuoraSession(QuoraWatch, QuoraRecovery, Session):
     platform = "quora"
     cookie_origin = "https://www.quora.com"
 
     def __init__(self, *args, **kwargs):
+        self.quora_page_ok_at = 0
         self.diagnostic_active = False
         self.recovery_proof = None
         self.fatal_generation = 0
@@ -41,6 +43,10 @@ class QuoraSession(QuoraRecovery, Session):
             self.save()
 
     def pause(self, reason, kind="session", operation=None):
+        if kind in PROTECTED:
+            self.state["quora_protection_at"] = time.time()
+        if kind == "remote_rate":
+            self.state["quora_rate_at"] = time.time()
         if kind not in ("rate", "quota"):
             self.fatal_generation += 1
             self.recovery_proof = None
@@ -113,17 +119,28 @@ class QuoraSession(QuoraRecovery, Session):
 
     def response_seen(self, response):
         super().response_seen(response)
+        if response.status == 429 and self.any_params(response.request) is not None:
+            self.record_remote_wait(remote_rate(response.headers).fault)
+        self.observe_page_response(response)
         # 登录墙的文档 403 由 navigate 结合页面识别。后续拒绝单独留证，不能仅凭 403 宣称验证码。
         if "/graphql/" in urlsplit(response.url).path and self.any_params(response.request) is not None:
             challenged = response.headers.get("cf-mitigated") == "challenge"
             kind = "login" if response.status == 401 else "risk" if challenged else "remote_rate" if response.status == 429 else "denied" if response.status == 403 else None
-            if kind:
+            if kind or (self.state.get("paused") and not self.busy and response.status == 200):
                 try:
                     payload = json.loads(response.request.post_data or "{}")
                     name = payload.get("queryName", "") if isinstance(payload, dict) else ""
                 except ValueError:
                     name = ""
                 name = name if isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9_]{1,120}", name) else "unknown"
+                if not kind:
+                    # 原会话自己收到同一个先前被拒请求的正常响应。只观察，绝不重放接口。
+                    last = (self.state.get("quora_refusals") or [{}])[-1]
+                    if (name != "unknown" and last.get("query_name") == name and last.get("path") == urlsplit(response.url).path
+                            and last.get("enforcement") == "session_stop"
+                            and self.state.get("quora_fault", {}).get("reason") == self.state.get("reason")):
+                        self.quora_page_ok_at = time.time()
+                    return
                 operation, category = self._request_type(response.request)
                 record = {"at": time.time(), "path": urlsplit(response.url).path, "status": response.status,
                           "query_name": name, "operation": operation, "category": category,
@@ -220,6 +237,7 @@ class QuoraSession(QuoraRecovery, Session):
         return quora.parse_search(html, req.limit)
 
     async def search(self, req):
+        self.note_business_request()
         return await self.run_action(req, lambda: self.perform_search(req), reserve=8, operation="search")
 
     async def perform_read(self, req):
@@ -231,6 +249,7 @@ class QuoraSession(QuoraRecovery, Session):
         return result
 
     async def read(self, req):
+        self.note_business_request()
         if not req.wait:
             return await self.run_action(req, lambda: self.perform_read(req), reserve=8, operation="read")
         self.read_queued += 1
