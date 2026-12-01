@@ -1,6 +1,6 @@
 """Quora 原生网页 SSR 数据解析。只读网页已返回的数据，不重放内部 GraphQL。
 
-结构依据：2026-11-17 登录后的 SearchPageLoadableQuery / AnswerPageLoadableQuery。
+结构依据：2026-11-17 搜索／回答页面，2026-11-26 Space 文章详情。
 只解析指定页面查询的 JSON 字符串，不执行网页脚本，不把搜索预览当详情。
 """
 import json
@@ -67,7 +67,7 @@ class _Scripts(HTMLParser):
             self.inside = False
 
 
-def page_data(html, root_key):
+def page_data(html, root_key, *, include_space_post=False):
     if len(html.encode()) > MAX_HTML_BYTES:
         raise WorkerError("parse", "Quora 页面超过解析大小上限")
     parser = _Scripts()
@@ -82,10 +82,17 @@ def page_data(html, root_key):
             except (ValueError, TypeError):
                 raise WorkerError("parse", "Quora 页面查询 JSON 无法解析") from None
             data = payload.get("data") if isinstance(payload, dict) else None
-            if isinstance(data, dict) and root_key in data:
+            if not isinstance(data, dict):
+                continue
+            roots = [data]
+            if include_space_post and isinstance(data.get("tribeItem"), dict):
+                roots.append(data["tribeItem"])
+            for root in roots:
+                if root_key not in root:
+                    continue
                 if payload.get("errors"):
                     raise WorkerError("parse", "Quora 页面查询包含错误，未使用残缺正文")
-                found.append(data[root_key])
+                found.append(root[root_key])
     if len(found) != 1:
         raise WorkerError("parse", "Quora 页面缺少唯一的目标查询，可能尚未加载或结构变化")
     return found[0]
@@ -192,8 +199,13 @@ def parse_search(html, limit):
 
 def parse_detail(html, requested_url):
     wanted = canonical_url(requested_url)
-    key = "answer" if "/answer/" in urlsplit(wanted).path else "post"
-    row = clean_entity(page_data(html, key), detail=True)
+    target = urlsplit(wanted)
+    space_post = target.hostname != "www.quora.com"
+    key = "answer" if "/answer/" in target.path else "post"
+    entity = page_data(html, key, include_space_post=space_post)
+    if space_post and (not isinstance(entity, dict) or entity.get("__typename") != "Post"):
+        raise WorkerError("parse", "Quora Space 页面缺少目标文章")
+    row = clean_entity(entity, detail=True)
     if row["url"] != wanted:
         raise WorkerError("parse", "Quora 返回内容与请求链接不一致")
     return {"content": row, "adapter_version": ADAPTER_VERSION}

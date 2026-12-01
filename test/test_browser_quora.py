@@ -14,6 +14,12 @@ from browser_worker.quora_runtime import QuoraSession
 FIX = Path(__file__).parent / "fixtures" / "quora"
 ANSWER = "https://www.quora.com/What-is-driver-assistance/answer/Test-Author"
 POST = "https://www.quora.com/profile/Test-Writer/A-road-test"
+SPACE = "https://roadtest.quora.com/A-road-test"
+
+
+def embedded_query(data, **fields):
+    value = json.dumps(json.dumps({"data": data, **fields}))
+    return f"<script>window.ansFrontendGlobals.data.inlineQueryResults.results.fixture.push({value});</script>"
 
 
 class ParserTests(unittest.TestCase):
@@ -46,6 +52,41 @@ class ParserTests(unittest.TestCase):
         d = quora.parse_detail((FIX / "post.html").read_text(), POST)["content"]
         self.assertIn("synthetic illustration", d["body"])
         self.assertEqual(d["images"], ["https://qph.cf2.quoracdn.net/main-qimg-test-original.webp"])
+
+    def test_space_article_keeps_full_body_images_and_identity(self):
+        post = quora.page_data((FIX / "post.html").read_text(), "post")
+        post["url"] = SPACE
+        stub = {"__typename": "Post"}
+        for root in [{"tribeItem": {"post": post, "contentObject": stub}}, {"post": post}]:
+            with self.subTest(root=next(iter(root))):
+                row = quora.parse_detail(embedded_query(root), SPACE + "?share=1")["content"]
+                self.assertEqual(row["id"], "article-20001")
+                self.assertEqual(row["url"], SPACE)
+                self.assertTrue(row["body_complete"])
+                self.assertIn("synthetic illustration", row["body"])
+                self.assertEqual(len(row["images"]), 1)
+
+    def test_space_requires_one_matching_readable_article(self):
+        post = {**quora.page_data((FIX / "post.html").read_text(), "post"), "url": SPACE}
+        nested = {"tribeItem": {"post": post}}
+        cases = [
+            ("wrong article", embedded_query(nested), SPACE + "-other", "parse"),
+            ("profile page", embedded_query(nested), POST, "parse"),
+            ("recommendation", embedded_query({"recommendations": [nested]}), SPACE, "parse"),
+            ("stub", embedded_query({"tribeItem": {"contentObject": post}}), SPACE, "parse"),
+            ("ambiguous", embedded_query({**nested, "post": post}), SPACE, "parse"),
+            ("partial query", embedded_query(nested, errors=[{"message": "partial"}]), SPACE, "parse"),
+        ]
+        for name, change, kind in [
+            ("restricted", {"viewerHasAccess": False}, "restricted"),
+            ("invisible", {"isVisibleToViewer": False}, "unavailable"),
+            ("wrong type", {"__typename": "Answer", "aid": 5}, "parse"),
+        ]:
+            cases.append((name, embedded_query({"tribeItem": {"post": {**post, **change}}}), SPACE, kind))
+        for name, html, url, kind in cases:
+            with self.subTest(case=name), self.assertRaises(WorkerError) as error:
+                quora.parse_detail(html, url)
+            self.assertEqual(error.exception.kind, kind)
 
     def test_missing_date_not_today(self):
         for value in (None, 0, True, "2026-11-17", -10):
