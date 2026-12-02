@@ -190,6 +190,7 @@ class XhsSession(XhsReadRecovery, Session):
                 option = self.page.locator('.tags:not([aria-hidden="true"])').filter(has_text=re.compile("^" + re.escape(xhs.FILTER_LABELS[req.publish_days]) + "$"))
                 self.phase("select_filter")
                 result = await self.capture(lambda: option.click(delay=100, timeout=5000), req.query, req.publish_days)
+                result["filter_applied"] = True
                 await self.page.mouse.move(0, 0)
             except PlaywrightTimeoutError:
                 phase = self.state["diagnostic"]["phase"]

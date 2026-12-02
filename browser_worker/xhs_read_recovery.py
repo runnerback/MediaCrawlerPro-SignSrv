@@ -9,6 +9,13 @@ READ_BACKOFF = (60, 180)
 FAILURE_LIMIT = 3
 
 
+def filter_fault(fault):
+    phases = ("open_filter", "select_filter")
+    return fault.get("required_evidence") == "filtered_search" or any(
+        row.get("phase") in phases or any(phase in row.get("error", "") for phase in phases)
+        for row in (fault, fault.get("first_fault") or {}))
+
+
 class XhsReadRecovery:
     def migrate_read_timeout(self):
         fault = self.state["operations"].get("read", {})
@@ -38,6 +45,8 @@ class XhsReadRecovery:
         failures = previous.get("failures", 0) + 1
         fault.update(diagnostic=copy.deepcopy(self.state.get("diagnostic", {})), failures=failures, first_fault=previous.get("first_fault") or previous or copy.deepcopy(fault),
                      phase=self.state.get("diagnostic", {}).get("phase", "unknown"))
+        if operation == "search" and (filter_fault(previous) or filter_fault(fault)):
+            fault["required_evidence"] = "filtered_search"
         if failures >= FAILURE_LIMIT:
             fault.update(recovery="operator_review")
         else:
@@ -59,6 +68,8 @@ class XhsReadRecovery:
         if self.state.get("paused"):
             return {**status, "scope": "session"}
         fault = self.state["operations"].get(operation, {})
+        if operation == "search" and filter_fault(fault):
+            status["required_evidence"] = "filtered_search"
         if fault.get("recovery") == "next_task" and status.get("scope") != "session":
             left = max(0, math.ceil(fault["retry_at"] - time.time()))
             status.update(ok=False, kind=fault["kind"], error=fault["error"], fault=fault,
@@ -81,6 +92,10 @@ class XhsReadRecovery:
         if fault and fault != previous:
             raise WorkerError(fault["kind"], fault["error"], fault=fault)
         if fault.get("recovery") == "next_task":
+            if operation == "search" and filter_fault(fault) and result.get("filter_applied") is not True:
+                return result  # 普通搜索可以交付，原筛选故障等真正的筛选业务确认。
+            if operation == "read" and (result.get("note") or {}).get("note_id") != req.note_id:
+                raise WorkerError("parse", "小红书返回的笔记 ID 与请求不符", fault=fault)
             key = operation + "_recovery_history"
             history = self.state.setdefault(key, [])
             history.append({"fault": copy.deepcopy(fault), "recovered_at": time.time(), "request_id": req.request_id})

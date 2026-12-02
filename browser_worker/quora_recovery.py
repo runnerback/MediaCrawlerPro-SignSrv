@@ -107,7 +107,7 @@ class QuoraRecovery:
                 content = result["content"]
                 if content.get("id") != target["id"] or content.get("body_complete") is not True or not content.get("body", "").strip():
                     raise WorkerError("parse", "诊断正文不完整或内容身份不一致，保持暂停")
-                report.update(status="passed", read_id=content["id"], body_chars=len(content["body"]),
+                report.update(status="passed", search_id=target["id"], read_id=content["id"], body_chars=len(content["body"]),
                               images=len(content.get("images", [])), body_complete=True, visible_verification=False,
                               finished_at=time.time(), fatal_generation=self.fatal_generation)
                 self.recovery_proof = dict(report)

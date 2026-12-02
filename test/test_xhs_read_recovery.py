@@ -181,6 +181,22 @@ class XhsReadRecoveryTests(unittest.IsolatedAsyncioTestCase):
             await self.s.perform_read(self.req())
         self.assertEqual(e.exception.message, "后台验证")
 
+    async def test_filter_outage_survives_plain_search_until_filtered_business_result(self):
+        self.s.phase("open_filter")
+        self.s.pause("筛选超时（open_filter）", "ui", operation="search")
+        fault = self.s.state["operations"]["search"]
+        fault["retry_at"] = time.time() - 1
+        def request(suffix, days):
+            return SearchRequest(platform="xhs", request_id="offline-filter-" + suffix, query="offline", publish_days=days)
+        page = {"status_code": 0, "data": [{"id": NOTE}]}
+        for suffix, days, result in (("plain", 0, page), ("partial", 7, {**page, "coverage": "first_page_only"})):
+            await self.s.run_action(request(suffix, days), AsyncMock(return_value=result), reserve=0)
+            self.assertEqual(self.s.operation_status("search")["required_evidence"], "filtered_search")
+            self.assertEqual(fault["failures"], 1)
+        await self.s.run_action(request("full", 7), AsyncMock(return_value={**page, "filter_applied": True}), reserve=0)
+        self.assertTrue(self.s.operation_status("search")["ok"])
+        self.assertEqual(len(self.s.state["search_recovery_history"]), 1)
+
     async def test_partial_search_reuses_single_first_page_and_checks_session(self):
         self.s.page = AsyncMock()
         self.s.page.url = "https://www.xiaohongshu.com/explore"
