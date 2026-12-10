@@ -9,6 +9,13 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 UB=${UB:-ubuntu}
 DIR=/data/mediacrawler/MediaCrawlerPro-SignSrv
+if [[ "${1:-}" == "office-egress" ]]; then
+  args=(-azc --relative --delay-updates --itemize-changes --omit-dir-times)
+  [[ "${DRY_RUN:-0}" != 1 ]] || args+=(-n)
+  (cd "$ROOT" && rsync "${args[@]}" browser_worker/{models,__main__,manual}.py "$UB:$DIR/")
+  exit 0
+fi
+
 
 # 部署记录回写后只同步文档，不为更新记录重启已经验收的浏览器。
 if [[ "${1:-}" == "docs" ]]; then

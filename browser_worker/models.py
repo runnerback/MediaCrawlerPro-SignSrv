@@ -1,4 +1,5 @@
 """仅接受有类型的动作，不提供任意 URL、JS 或 cookie 注入接口。"""
+import os
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -16,10 +17,14 @@ class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+def configured_proxy() -> str:
+    return os.environ.get("OFFICE_HTTP_PROXY") or os.environ.get("BROWSER_NAS_PROXY_URL", "")
+
+
 def validate_nas_proxy(value: str) -> str:
     p = urlsplit(value)
     if p.scheme != "http" or not p.hostname or not p.port or p.path not in ("", "/") or p.query or p.fragment or p.username or p.password:
-        raise ValueError("必须配置固定 NAS HTTP 代理，不允许直连、动态租约或凭证注入")
+        raise ValueError("需要固定 HTTP 代理。有上游凭据时使用宿主机的本地转发地址")
     return value.rstrip("/")
 
 

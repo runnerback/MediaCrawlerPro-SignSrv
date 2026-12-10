@@ -11,7 +11,7 @@ import tornado.httpserver
 import tornado.web
 from pydantic import ValidationError
 
-from .models import ObserveRequest, ReadRequest, DyReadRequest, DyDiagnoseRequest, QuoraReadRequest, QuoraDiagnoseRequest, HealthRequest, CostRequest, FaultRequest, ResumeRequest, SearchRequest, SessionRequest, WorkerError
+from .models import configured_proxy, ObserveRequest, ReadRequest, DyReadRequest, DyDiagnoseRequest, QuoraReadRequest, QuoraDiagnoseRequest, HealthRequest, CostRequest, FaultRequest, ResumeRequest, SearchRequest, SessionRequest, WorkerError
 from .runtime import Session
 
 
@@ -113,7 +113,7 @@ async def main():
         from .quora_runtime import QuoraSession
         cls = QuoraSession
     session = cls(Path(os.environ.get("BROWSER_WORKER_DATA", f"/var/lib/mediacrawler-browser/{platform}")),
-                  nas_proxy=os.environ.get("BROWSER_NAS_PROXY_URL", ""))
+                  nas_proxy=configured_proxy())
     server = tornado.httpserver.HTTPServer(application(session, token), max_body_size=16 * 1024)
     server.listen(int(os.environ.get("BROWSER_WORKER_PORT", {"dy": "8992", "xhs": "8994", "quora": "8996"}[platform])), address="127.0.0.1")
     stop = asyncio.Event()

@@ -9,6 +9,7 @@ import os
 import signal
 from pathlib import Path
 
+from .models import configured_proxy
 from .native import launch
 
 
@@ -22,7 +23,7 @@ def main():
         raise RuntimeError("人工基线要求保留的专用 profile，不自动创建或复制日常资料")
     with (root / "worker.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        child = launch(root, os.environ.get("BROWSER_NAS_PROXY_URL", ""), inspect=args.inspect)
+        child = launch(root, configured_proxy(), inspect=args.inspect)
 
         def stop(signum, frame):
             if child.poll() is None:
