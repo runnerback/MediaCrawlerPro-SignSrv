@@ -83,10 +83,11 @@ def payload_of(raw):
         raise WorkerError("parse", "小红书网页响应结构异常")
     code = value.get("code")
     message = str(value.get("msg", ""))
+    refusal = {"platform_refusal": {"api_code": code if type(code) is int else None}}
     if code == -100 or re.search(r"未登录|登录已过期|请先登录", message):
-        raise WorkerError("login", "小红书网页要求重新登录")
+        raise WorkerError("login", "小红书接口明确要求重新登录", fault=refusal)
     if code in (300012, 300013, 300015, 461, 471) or re.search(r"验证码|访问频次|滑块|风控", message):
-        raise WorkerError("risk", "小红书网页要求验证或限制访问")
+        raise WorkerError("risk", "小红书网页要求验证或限制访问", fault=refusal)
     if code == -510001:
         raise WorkerError("unsupported", "小红书笔记当前不可见")
     if value.get("success") is not True or code != 0 or not isinstance(value.get("data"), dict):

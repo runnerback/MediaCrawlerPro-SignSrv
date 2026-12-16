@@ -10,17 +10,12 @@ from .capacity import remote_rate
 from .models import WorkerError
 from .runtime import Session
 from .xhs_read_recovery import XhsReadRecovery
-
-LOGIN_STATE = """() => {
-    const s=window.__INITIAL_STATE__, u=v=>v&&v.__v_isRef?v.value:v;
-    return {logged_in:u(s?.user?.loggedIn), show_login:!!u(s?.login?.showLogin),
-            verification:!!u(s?.login?.inAntiSpamChecking) || !!u(s?.login?.inAntiSpamCheckLogin)};
-}"""
+from .xhs_login import XhsLoginRecovery
 
 READ_QUEUE_TIMEOUT = 60
 
 
-class XhsSession(XhsReadRecovery, Session):
+class XhsSession(XhsLoginRecovery, XhsReadRecovery, Session):
     platform = "xhs"
     cookie_origin = "https://www.xiaohongshu.com"
     session_cookie_names = ("web_session",)
@@ -29,6 +24,9 @@ class XhsSession(XhsReadRecovery, Session):
         self.response_tasks = set()
         self.read_lock = asyncio.Lock()
         self.read_queued = 0
+        self.login_lock = asyncio.Lock()
+        self.login_rechecking = False
+        self.last_login_page = self.last_login_sample = None
         super().__init__(*args, **kwargs)
         self.migrate_read_timeout()
 
@@ -46,7 +44,12 @@ class XhsSession(XhsReadRecovery, Session):
 
     def response_seen(self, response):
         super().response_seen(response)
-        if self.content_params(response.request) is not None:
+        request = response.request
+        rejected_page = (getattr(request, "resource_type", None) == "document"
+                         and urlsplit(request.url).hostname == "www.xiaohongshu.com"
+                         and self.page and request.frame == self.page.main_frame
+                         and (response.status in (401, 403, 412, 429, 461, 471) or response.headers.get("cf-mitigated") == "challenge"))
+        if rejected_page or self.content_params(request) is not None:
             task = asyncio.create_task(self.inspect_response(response))
             self.response_tasks.add(task)
             task.add_done_callback(self.response_tasks.discard)
@@ -67,20 +70,41 @@ class XhsSession(XhsReadRecovery, Session):
                     self.budget_error = error
                 if error.kind == "remote_rate":
                     self.record_remote_wait(error.fault)
-                self.pause(error.message, error.kind, operation=None if error.kind in ("login", "risk", "denied", "remote_rate") else self.request_operation(response.request))
+                refusal = (error.fault or {}).get("platform_refusal")
+                if refusal:
+                    refusal.setdefault("http_status", response.status)
+                operation = self.request_operation(response.request) if getattr(response, "request", None) else self.active_operation
+                self.pause_error(error, operation)
+                first = self.state.get("first_fault")
+                evidence = (error.fault or {}).get("login_evidence") or {}
+                if refusal and first and evidence.get("platform_refusal") is refusal and self.browser_alive():
+                    # 拒绝立即生效。原页仍可读时，补记此刻的页面信号，不保存 URL 或 Cookie。
+                    try:
+                        sample = await asyncio.wait_for(self.page_login_sample(self.page), 1)
+                    except Exception:
+                        return
+                    if self.state.get("first_fault") is first:
+                        evidence.setdefault("at_refusal", sample)
+                        self.save()
         except (Exception, asyncio.CancelledError):
             return  # 不记录可能带 token 的异常原文。
 
     @staticmethod
     def check_http(response):
+        refusal = {"platform_refusal": {"http_status": response.status}}
+        if getattr(response, "headers", {}).get("cf-mitigated") == "challenge":
+            refusal["platform_refusal"]["challenge"] = True
+            raise WorkerError("risk", "小红书网页明确要求人工验证", fault=refusal)
         if response.status == 401:
-            raise WorkerError("login", "小红书网页要求重新登录")
-        if response.status == 429 and getattr(response, "headers", {}).get("cf-mitigated") != "challenge":
-            raise remote_rate(getattr(response, "headers", {}))
-        if response.status == 403 and getattr(response, "headers", {}).get("cf-mitigated") != "challenge":
-            raise WorkerError("denied", "小红书网页拒绝请求（HTTP 403），原因待核查")
-        if response.status in (403, 412, 429, 461, 471):
-            raise WorkerError("risk", "小红书网页拒绝请求或要求人工验证")
+            raise WorkerError("login", "小红书网页明确要求重新登录（HTTP 401）", fault=refusal)
+        if response.status == 429:
+            error = remote_rate(getattr(response, "headers", {}))
+            error.fault.update(refusal)
+            raise error
+        if response.status == 403:
+            raise WorkerError("denied", "小红书网页拒绝请求（HTTP 403），原因待核查", fault=refusal)
+        if response.status in (412, 461, 471):
+            raise WorkerError("risk", "小红书网页拒绝请求或要求人工验证", fault=refusal)
         if response.status != 200:
             raise WorkerError("network", "小红书网页响应 HTTP 异常")
 
@@ -98,25 +122,11 @@ class XhsSession(XhsReadRecovery, Session):
         if self.budget_error:
             raise self.budget_error
 
-    async def login_state(self):
-        if not self.browser_alive():
-            raise WorkerError("session", "小红书专用 Chrome 已关闭或连接断开，请重新打开专用会话")
-        if urlsplit(self.page.url).hostname != "www.xiaohongshu.com":
-            raise WorkerError("parse", "小红书专用页面已离开支持的站点")
-        state = await self.page.evaluate(LOGIN_STATE)
-        if state.get("verification") or await self.visible_verification():
-            raise WorkerError("risk", "小红书出现验证界面，请人工处理")
-        if state.get("show_login") or state.get("logged_in") is False:
-            raise WorkerError("login", "小红书网页尚未登录")
-        if state.get("logged_in") is not True:
-            raise WorkerError("parse", "小红书页面登录状态尚未就绪")
-        cookies = await self.context.cookies(self.cookie_origin)
-        if not any(c["name"] == "web_session" and c["value"] for c in cookies):
-            raise WorkerError("login", "小红书专用浏览器没有登录会话")
-        return {"logged_in": True, "source": "rendered_page"}
-
     async def wait_login_ready(self):
-        await self.page.wait_for_function("() => {const v=window.__INITIAL_STATE__?.user?.loggedIn;return typeof(v?.__v_isRef?v.value:v)==='boolean'}", timeout=8000)
+        try:
+            await self.page.wait_for_function("() => {const v=window.__INITIAL_STATE__?.user?.loggedIn;return typeof(v?.__v_isRef?v.value:v)==='boolean'}", timeout=8000)
+        except PlaywrightTimeoutError:
+            pass  # 没有渲染登录标记也要取首次页面证据。
         return await self.login_state()
 
     async def visible_verification(self):
@@ -124,8 +134,8 @@ class XhsSession(XhsReadRecovery, Session):
             return False
         for page in self.context.pages:
             if await page.locator('[id*="captcha"], [class*="captcha_verify"], iframe[src*="captcha"]').evaluate_all(
-                    "els=>els.some(e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);return r.width>20&&r.height>20&&s.display!=='none'&&s.visibility!=='hidden'&&Number(s.opacity)>0.1&&!e.closest('[aria-hidden=true]')})"):
-                self.page = page
+                    "els=>els.some(e=>{const r=e.getBoundingClientRect();return r.width>20&&r.height>20&&"
+                    "e.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})&&!e.closest('[aria-hidden=true]')})"):
                 return True
         return False
 
@@ -156,6 +166,9 @@ class XhsSession(XhsReadRecovery, Session):
             pages[str(days)] = {"notes": len(result["data"]), "skipped_cards": result["skipped_cards"]}
             return result
         except WorkerError as error:
+            refusal = (error.fault or {}).get("platform_refusal")
+            if refusal:
+                refusal.setdefault("http_status", response.status)
             if error.kind == "parse":
                 path = self.root / "last-parse-response.bin"
                 path.write_bytes(raw)
@@ -217,11 +230,14 @@ class XhsSession(XhsReadRecovery, Session):
         try:
             try:
                 async with asyncio.timeout(READ_QUEUE_TIMEOUT):
-                    self.check_paused(required=4, operation="read")
                     await self.read_lock.acquire()
                     acquired = True
                     while True:
-                        self.check_paused(required=4, operation="read")
+                        if self.report_may_recheck(req):
+                            self.check_remote_wait()
+                            self.check_operation_paused("read")
+                        else:
+                            self.check_paused(required=4, operation="read")
                         self.check_budget(required=4)
                         left = self.action_gap - (time.time() - self.state.get("last_started", 0))
                         if not self.busy and left <= 0:
@@ -229,6 +245,8 @@ class XhsSession(XhsReadRecovery, Session):
                         await asyncio.sleep(min(0.25, left) if not self.busy and left > 0 else 0.25)
             except TimeoutError as e:
                 raise WorkerError("gap", "小红书报告读取排队超过 60 秒，请稍后重试") from e
+            if self.report_may_recheck(req):
+                return await self.verify_report_read(req)
             # 等待预算与执行预算分开；进入 run_action 后沿用 38 秒上限及断连取消。
             return await self.run_action(req, lambda: self.perform_read(req), reserve=4, operation="read")
         finally:
@@ -236,8 +254,9 @@ class XhsSession(XhsReadRecovery, Session):
                 self.read_lock.release()
             self.read_queued -= 1
 
-    async def perform_read(self, req):
-        await self.login_state()
+    async def perform_read(self, req, *, login_checked=False):
+        if not login_checked:
+            await self.login_state()
         # 每篇进入自己的完整详情页，不依赖当前搜索卡片、残留详情弹层或点击位置。
         # 仍由原生网页发请求；只导航一次，不在超时后重复点击或换通道。
         self.phase("navigate_note")
@@ -246,15 +265,11 @@ class XhsSession(XhsReadRecovery, Session):
             response = await self.page.goto(f"https://www.xiaohongshu.com/explore/{req.note_id}" + suffix,
                                            wait_until="domcontentloaded", timeout=20000)
         except PlaywrightTimeoutError as error:
+            auth_error = await self.action_auth_error()
+            if auth_error:
+                raise auth_error
             if self.budget_error:
                 raise self.budget_error
-            try:
-                await asyncio.wait_for(self.login_state(), 1)
-            except WorkerError as state_error:
-                if state_error.kind in ("risk", "login"):
-                    raise
-            except asyncio.TimeoutError:
-                pass
             try:
                 await asyncio.wait_for(self.page_diagnostic(""), 1)
             except Exception:

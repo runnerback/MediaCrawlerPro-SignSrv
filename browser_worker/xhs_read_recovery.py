@@ -36,9 +36,9 @@ class XhsReadRecovery:
                          first_fault=copy.deepcopy(fault), phase="open_note")
             self.save()
 
-    def pause(self, reason, kind="session", operation=None, *, source="browser"):
+    def pause(self, reason, kind="session", operation=None, *, source="browser", evidence=None):
         previous = copy.deepcopy(self.state["operations"].get(operation, {}))
-        super().pause(reason, kind, operation, source=source)
+        super().pause(reason, kind, operation, source=source, evidence=evidence)
         if operation not in ("read", "search") or kind not in ("network", "ui"):
             return
         fault = self.state["operations"][operation]
@@ -53,15 +53,13 @@ class XhsReadRecovery:
             fault.update(recovery="next_task", retry_at=time.time() + READ_BACKOFF[failures-1])
         self.save()
 
-    def check_paused(self, required=0, operation=None):
-        if operation in ("read", "search"):
-            super().check_paused(required)
-            fault = self.state["operations"].get(operation, {})
-            if (fault.get("paused") and fault.get("kind") in ("network", "ui")
-                    and fault.get("recovery") == "next_task" and fault.get("failures", 0) < FAILURE_LIMIT
-                    and time.time() >= fault["retry_at"]):
-                return
-        return super().check_paused(required, operation)
+    def check_operation_paused(self, operation):
+        fault = self.state["operations"].get(operation, {})
+        if (fault.get("paused") and fault.get("kind") in ("network", "ui")
+                and fault.get("recovery") == "next_task" and fault.get("failures", 0) < FAILURE_LIMIT
+                and time.time() >= fault["retry_at"]):
+            return
+        super().check_operation_paused(operation)
 
     def operation_status(self, operation):
         status = super().operation_status(operation)
@@ -77,15 +75,15 @@ class XhsReadRecovery:
                           recovery="next_task", blocked=bool(left))
         return status
 
-    async def run_action(self, req, action, *, reserve, operation="search"):
+    async def run_action(self, req, action, *, reserve, operation="search", check_access=None):
         previous = copy.deepcopy(self.state["operations"].get(operation, {}))
         try:
-            result = await super().run_action(req, action, reserve=reserve, operation=operation)
+            result = await super().run_action(req, action, reserve=reserve, operation=operation, check_access=check_access)
         except WorkerError as error:
             if error.kind in ("network", "ui") and not error.fault:
                 error.fault = copy.deepcopy(self.state["operations"].get(operation))
             raise
-        self.check_paused()
+        (check_access or self.check_paused)()
         fault = self.state["operations"].get(operation, {})
         if operation == "search" and result.get("coverage") == "first_page_only":
             return result

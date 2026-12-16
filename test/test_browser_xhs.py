@@ -143,7 +143,7 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.s.context = AsyncMock()
         self.s.context.pages = []
         self.s.context.cookies.return_value = [{"name": "web_session", "value": "synthetic"}]
-        self.s.page.evaluate.return_value = {"logged_in": True, "show_login": False}
+        self.s.page.evaluate.return_value = {"ready": "complete", "logged_in": True, "show_login": False, "dialog_visible": False}
         self.s.state["paused"] = False
 
     async def test_all_search_prefetch_and_details_are_counted(self):
@@ -191,14 +191,14 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.ready()
         self.assertTrue((await self.s.health())["logged_in"])
         self.s.page.goto.assert_not_awaited()
-        self.s.page.evaluate.return_value = {"logged_in": False}
+        self.s.page.evaluate.return_value = {"ready": "complete", "logged_in": False, "show_login": True, "dialog_visible": True}
         with self.assertRaises(WorkerError) as e:
             await self.s.health()
         self.assertEqual(e.exception.kind, "login")
 
     async def test_same_cookie_does_not_override_login_prompt(self):
         self.ready()
-        self.s.page.evaluate.return_value = {"logged_in": True, "show_login": True}
+        self.s.page.evaluate.return_value = {"ready": "complete", "logged_in": True, "show_login": True, "dialog_visible": True}
         with self.assertRaises(WorkerError):
             await self.s.resume()
 

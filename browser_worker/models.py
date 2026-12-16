@@ -42,6 +42,7 @@ class HealthRequest(SessionRequest):
 
 
 class CostRequest(SessionRequest):
+    for_report: bool = False
     request_id: str = Field(min_length=8, max_length=80, pattern=r"^[a-zA-Z0-9_-]+$")
     operation: Literal["search", "read"]
     category: Literal["content", "health", "bootstrap", "redirect"] = "content"
@@ -97,6 +98,7 @@ class DyDiagnoseRequest(SearchRequest):
 
 class ReadRequest(StrictModel):
     platform: Literal["xhs"]
+    for_report: bool = False
     wait: bool = False  # 报告制备可等浏览器空闲及动作间隔；问答不等。
     request_id: str = Field(min_length=8, max_length=80, pattern=r"^[a-zA-Z0-9_-]+$")
     note_id: str = Field(pattern=r"^[a-f0-9]{24}$")

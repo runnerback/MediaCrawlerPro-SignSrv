@@ -74,7 +74,7 @@ class Session(DouyinRecovery, BrowserLifecycle, Accounting):
         os.chmod(temp, 0o600)
         temp.replace(self.file)
 
-    def pause(self, reason, kind="session", operation=None, *, source="browser"):
+    def pause(self, reason, kind="session", operation=None, *, source="browser", evidence=None):
         if self.platform == "dy" and source == "manual":
             self.state["dy_manual_hold"] = True
         # 后台请求超出本地预算不能覆盖登录／验证等会话暂停，否则窗口到期会误恢复。
@@ -87,17 +87,24 @@ class Session(DouyinRecovery, BrowserLifecycle, Accounting):
         if not self.state.get("paused") or not self.state.get("first_fault"):
             # 已有旧暂停的时间、通道不能补造。
             existing = self.state.get("paused")
+            observed_at = time.time()
+            if evidence and evidence.get("initial") and not evidence.get("platform_refusal"):
+                observed_at = evidence["initial"]["at"]
             self.state["first_fault"] = {
                 "kind": self.state.get("reason_kind", "session") if existing else kind,
                 "error": self.state.get("reason", "") if existing else reason,
                 "source": "legacy_unknown" if existing else source,
                 "operation": None if existing else (operation or self.active_operation),
-                "at": None if existing else time.time(),
+                "at": None if existing else observed_at,
+                **({"login_evidence": evidence} if evidence and not existing else {}),
             }
         self.state["fault_generation"] = self.state.get("fault_generation", 0) + 1
         self.state["fault_changed_at"] = time.time()
         self.state.update(paused=True, reason=reason, reason_kind=kind)
         self.save()
+
+    def pause_error(self, error, operation=None):
+        self.pause(error.message, error.kind, operation=operation)
 
     def record_remote_wait(self, fault):
         until = (fault or {}).get("retry_at", 0)
@@ -116,13 +123,15 @@ class Session(DouyinRecovery, BrowserLifecycle, Accounting):
                     and self.page and not self.page.is_closed()
                     and self.native_process and self.native_process.poll() is None)
 
+    def check_operation_paused(self, operation):
+        fault = self.state["operations"].get(operation, {})
+        if fault.get("paused"):
+            raise WorkerError(fault["kind"], fault["error"], blocked=True, fault=fault)
+
     def check_paused(self, required=0, operation=None):
         if operation:
-            # 会话级原因优先于控件故障。
             self.check_paused(required)
-            fault = self.state["operations"].get(operation, {})
-            if fault.get("paused"):
-                raise WorkerError(fault["kind"], fault["error"], blocked=True, fault=fault)
+            self.check_operation_paused(operation)
             return
         if not self.state["paused"]:
             return
@@ -156,7 +165,7 @@ class Session(DouyinRecovery, BrowserLifecycle, Accounting):
             login = await self.login_state()
         except WorkerError as e:
             if e.kind in ("login", "risk", "session"):
-                self.pause(e.message, e.kind)
+                self.pause_error(e, operation)
             raise
         return {**login, **self.status()}
 
@@ -176,6 +185,9 @@ class Session(DouyinRecovery, BrowserLifecycle, Accounting):
     async def consume_http(self, req):
         # 同一事件循环内检查 + 扣账，无 await；拒绝重复票据以免调用方重发平台请求。
         self.check_paused(operation=req.operation)
+        return self.charge_http_request(req)
+
+    def charge_http_request(self, req):
         # HTTP 详情使用自己的 CookieBridge 登录态；正常关窗不启动 Chrome。
         # 登录 / 风控 / 未确认会话暂停仍由上面的 check_paused 统一保护。
         self.check_budget(1 if req.category in ("content", "health") else 0)
@@ -502,10 +514,19 @@ class Session(DouyinRecovery, BrowserLifecycle, Accounting):
         result["data"] = result["data"][:req.limit]
         return result
 
-    async def run_action(self, req, action, *, reserve, operation="search"):
+    async def action_auth_error(self):
+        try:
+            if await asyncio.wait_for(self.visible_verification(), 1):
+                return WorkerError("risk", "专用浏览器出现验证界面，请人工处理")
+        except asyncio.TimeoutError:
+            pass
+        return None
+
+    async def run_action(self, req, action, *, reserve, operation="search", check_access=None):
+        check = check_access or self.check_paused
         if self.busy:
             raise WorkerError("gap", "浏览器正在执行任务")
-        self.check_paused(required=reserve, operation=operation)
+        check(required=reserve, operation=operation)
         # 原生页面实测每屏会预取一页：首屏预留 2 次；筛选小红书预留 4 次，抖音加额外余量预留 6 次。
         # 这是动作前的保守检查；实际请求仍由 request_seen 被动逐条记账。
         self.check_budget(required=reserve)
@@ -523,8 +544,10 @@ class Session(DouyinRecovery, BrowserLifecycle, Accounting):
         self.busy, self.active, self.budget_error = True, True, None
         self.active_operation = operation
         try:
-            await self.ensure_browser()
-            self.check_paused(required=reserve, operation=operation)
+            # 原窗口复核的调用方已核对窗口身份，不能在它消失后拉起新窗口。
+            if check_access is None:
+                await self.ensure_browser()
+            check(required=reserve, operation=operation)
             self.check_budget(required=reserve)
             async with asyncio.timeout(38):
                 result = await action()
@@ -535,7 +558,7 @@ class Session(DouyinRecovery, BrowserLifecycle, Accounting):
                 return result
         except WorkerError as e:
             if e.kind in ("risk", "denied", "remote_rate", "login", "parse", "ui", "network"):
-                self.pause(e.message, e.kind, operation=operation)
+                self.pause_error(e, operation)
                 if e.kind == "remote_rate":
                     self.record_remote_wait(e.fault)
                 if e.kind == "remote_rate" and e.fault and self.state.get("first_fault", {}).get("kind") == e.kind:
@@ -551,21 +574,19 @@ class Session(DouyinRecovery, BrowserLifecycle, Accounting):
         except Exception as e:
             self.state["diagnostic"]["exception"] = type(e).__name__
             phase = self.state["diagnostic"].get("phase", "unknown")
-            try:
-                verification = await asyncio.wait_for(self.visible_verification(), 1)
-            except asyncio.TimeoutError:
-                verification = False
+            auth_error = await self.action_auth_error()
             try:
                 await asyncio.wait_for(self.page_diagnostic(getattr(req, "query", "")), 1)
             except Exception:
                 self.state["diagnostic"]["page_inspection"] = "unavailable"
-            error = (WorkerError("risk", "专用浏览器出现验证界面，请人工处理") if verification else
-                     self.budget_error or WorkerError("ui" if phase in ("wait_search_input", "fill_search_input", "open_filter", "select_filter", "submit_search") else "network", f"专用浏览器操作失败（{phase}，{type(e).__name__}），请检查页面控件或遮挡"))
+            error = auth_error or self.budget_error or WorkerError(
+                "ui" if phase in ("wait_search_input", "fill_search_input", "open_filter", "select_filter", "submit_search") else "network",
+                f"专用浏览器操作失败（{phase}，{type(e).__name__}），请检查页面控件或遮挡")
             if not self.browser_alive() and error.kind not in ("risk", "denied", "remote_rate", "login"):
                 # 本次请求可能已发送，明确失败且不重放；下一条新任务才重建。
                 error = WorkerError("session", "任务途中专用 Chrome 已关闭或断开，本次中止；下次任务按需打开")
             else:
-                self.pause(error.message, error.kind, operation=operation)
+                self.pause_error(error, operation)
             # 只暂停自动任务，保留页面供人工观察；断连取消自动任务仍关闭专用浏览器。
             raise error from e
         finally:

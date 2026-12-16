@@ -93,7 +93,7 @@ class BrowserLifecycle:
             raise
         except WorkerError as error:
             if error.kind in ("login", "risk", "denied", "parse"):
-                self.pause(error.message, error.kind)
+                self.pause_error(error)
             else:
                 self.state["start_failure"] = {"error": error.message, "retry_at": time.time() + START_RETRY_GAP}
                 self.save()
