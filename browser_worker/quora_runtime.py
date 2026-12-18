@@ -234,7 +234,7 @@ class QuoraSession(QuoraWatch, QuoraRecovery, Session):
         if actual.path != "/search" or parse_qs(actual.query).get("q") != [req.query]:
             raise WorkerError("parse", "Quora 搜索页面与请求关键词不一致")
         self.phase("parse_search")
-        return quora.parse_search(html, req.limit)
+        return quora.parse_search(html, req.limit, latest=req.latest)
 
     async def search(self, req):
         self.note_business_request()

@@ -171,7 +171,7 @@ def clean_entity(entity, *, detail=False):
                 "view": int(entity.get("numViews") or 0)}}
 
 
-def parse_search(html, limit):
+def parse_search(html, limit, *, latest=False):
     connection = page_data(html, "searchConnection")
     if not isinstance(connection, dict) or not isinstance(connection.get("edges"), list):
         raise WorkerError("parse", "Quora 搜索结果结构异常")
@@ -193,6 +193,9 @@ def parse_search(html, limit):
             row["excerpt"] = row.pop("body")[:600]
             row.pop("images")
             rows.append(row)
+    if latest:
+        # Only the initial searchConnection is available. Rank before applying the caller's limit.
+        rows.sort(key=lambda row: row["created_at"], reverse=True)
     return {"status_code": 0, "data": rows[:limit], "has_more": bool((connection.get("pageInfo") or {}).get("hasNextPage")),
             "adapter_version": ADAPTER_VERSION, "coverage": "first_page"}
 

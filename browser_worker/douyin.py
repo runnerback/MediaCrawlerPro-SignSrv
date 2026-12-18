@@ -24,13 +24,13 @@ def content_search_params(url):
     return None if urlsplit(url).path in AUXILIARY_SEARCH_PATHS else any_search_params(url)
 
 
-def matches(url, query, days):
+def matches(url, query, days, *, latest=False):
     p = search_params(url)
     if p is None or p.get("keyword") != [query] or p.get("offset", ["0"]) != ["0"]:
         return False
     try:
         selected = json.loads(p.get("filter_selected", ["{}"])[0])
-        return int(selected.get("publish_time", 0)) == days and int(selected.get("sort_type", 0)) == 0
+        return int(selected.get("publish_time", 0)) == days and int(selected.get("sort_type", 0)) == (2 if latest else 0)
     except (ValueError, TypeError, AttributeError):
         return False
 

@@ -65,6 +65,7 @@ class SearchRequest(SessionRequest):
     request_id: str = Field(min_length=8, max_length=80, pattern=r"^[a-zA-Z0-9_-]+$")
     query: str = Field(min_length=1, max_length=100)
     publish_days: Literal[0, 1, 7, 180] = 0
+    latest: bool = False
     allow_partial: bool = False
     limit: int = Field(default=20, ge=1, le=20)
 
@@ -78,10 +79,12 @@ class SearchRequest(SessionRequest):
 
 
 class ObserveRequest(SearchRequest):
+    latest: Literal[False] = False
     confirmed: Literal[True]
 
 
 class QuoraDiagnoseRequest(SearchRequest):
+    latest: Literal[False] = False
     platform: Literal["quora"] = "quora"
     confirmed: Literal[True]
     publish_days: Literal[7] = 7
@@ -90,6 +93,7 @@ class QuoraDiagnoseRequest(SearchRequest):
 
 
 class DyDiagnoseRequest(SearchRequest):
+    latest: Literal[False] = False
     platform: Literal["dy"] = "dy"
     confirmed: Literal[True]
     publish_days: Literal[7] = 7

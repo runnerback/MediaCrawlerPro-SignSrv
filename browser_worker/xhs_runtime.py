@@ -149,8 +149,8 @@ class XhsSession(XhsLoginRecovery, XhsReadRecovery, Session):
                     label_matches:e.textContent.trim()==='筛选'}))
             })""", query)
 
-    async def capture(self, action, query, days, timeout_ms=30000):
-        async with self.context.expect_event("response", predicate=lambda r: xhs.matches(r.request, query, days), timeout=timeout_ms) as pending:
+    async def capture(self, action, query, days, timeout_ms=30000, *, latest=False):
+        async with self.context.expect_event("response", predicate=lambda r: xhs.matches(r.request, query, days, latest=latest), timeout=timeout_ms) as pending:
             await action()
             self.phase("wait_search_response")
         response = await pending.value
@@ -163,7 +163,7 @@ class XhsSession(XhsLoginRecovery, XhsReadRecovery, Session):
         try:
             result = xhs.parse_search(raw)
             pages = self.state["diagnostic"].setdefault("search_pages", {})
-            pages[str(days)] = {"notes": len(result["data"]), "skipped_cards": result["skipped_cards"]}
+            pages["latest" if latest else str(days)] = {"notes": len(result["data"]), "skipped_cards": result["skipped_cards"]}
             return result
         except WorkerError as error:
             refusal = (error.fault or {}).get("platform_refusal")
@@ -192,7 +192,7 @@ class XhsSession(XhsLoginRecovery, XhsReadRecovery, Session):
         await field.fill(req.query, timeout=5000)
         self.phase("submit_search")
         result = await self.capture(lambda: field.press("Enter", timeout=5000), req.query, 0)
-        if req.publish_days:
+        if req.latest or req.publish_days:
             if self.budget_error:
                 raise self.budget_error
             self.check_budget(required=2)
@@ -200,16 +200,18 @@ class XhsSession(XhsLoginRecovery, XhsReadRecovery, Session):
             try:
                 await self.page.mouse.move(0, 0)
                 await self.filter_trigger().hover(timeout=5000)
-                option = self.page.locator('.tags:not([aria-hidden="true"])').filter(has_text=re.compile("^" + re.escape(xhs.FILTER_LABELS[req.publish_days]) + "$"))
+                label = "最新" if req.latest else xhs.FILTER_LABELS[req.publish_days]
+                option = self.page.locator('.tags:not([aria-hidden="true"])').filter(has_text=re.compile("^" + re.escape(label) + "$"))
                 self.phase("select_filter")
-                result = await self.capture(lambda: option.click(delay=100, timeout=5000), req.query, req.publish_days)
-                result["filter_applied"] = True
+                result = await self.capture(lambda: option.click(delay=100, timeout=5000), req.query,
+                                            0 if req.latest else req.publish_days, latest=req.latest)
+                result["filter_applied"] = not req.latest
                 await self.page.mouse.move(0, 0)
             except PlaywrightTimeoutError:
                 phase = self.state["diagnostic"]["phase"]
                 if phase in ("open_filter", "select_filter"):
                     self.state["diagnostic"]["first_page_candidates"] = len(result.get("data", []))
-                if not req.allow_partial or phase not in ("open_filter", "select_filter"):
+                if req.latest or not req.allow_partial or phase not in ("open_filter", "select_filter"):
                     raise
                 await self.settle_responses()
                 await self.login_state()

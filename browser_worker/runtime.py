@@ -408,11 +408,11 @@ class Session(DouyinRecovery, BrowserLifecycle, Accounting):
         self.save()
         return self.status()
 
-    async def capture(self, action, query, days, timeout_ms=30000):
+    async def capture(self, action, query, days, timeout_ms=30000, *, latest=False):
         # 页面可能打开结果页新标签，捕获整个专用 context 的响应。
         started = time.time()
         origin = self.page
-        async with self.context.expect_event("response", predicate=lambda r: matches(r.url, query, days), timeout=timeout_ms) as pending:
+        async with self.context.expect_event("response", predicate=lambda r: matches(r.url, query, days, latest=latest), timeout=timeout_ms) as pending:
             await action()
             self.phase("wait_search_response")
         response = await pending.value
@@ -491,26 +491,28 @@ class Session(DouyinRecovery, BrowserLifecycle, Accounting):
         await search_input.fill(req.query, timeout=5000)
         self.phase("submit_search")
         result = await self.capture(lambda: self.page.get_by_role("button", name="搜索", exact=True).click(delay=100, timeout=5000), req.query, 0)
-        if req.publish_days:
+        if req.latest or req.publish_days:
             if self.budget_error:
                 raise self.budget_error
             self.check_budget(required=2)
             self.phase("open_filter")
             await self.page.mouse.move(0, 0)
             await self.page.get_by_text("筛选", exact=True).hover(timeout=5000)
-            await self.page.get_by_text(FILTER_LABELS[req.publish_days], exact=True).wait_for(state="visible", timeout=5000)
+            # 只切换一次首屏。按最新发布检索时，时间窗口由调用方按发布日期复核。
+            option = self.page.get_by_text("最新发布" if req.latest else FILTER_LABELS[req.publish_days], exact=True)
+            await option.wait_for(state="visible", timeout=5000)
             self.phase("select_filter")
             result = await self.capture(
-                lambda: self.page.get_by_text(FILTER_LABELS[req.publish_days], exact=True).click(timeout=5000),
-                req.query, req.publish_days,
+                lambda: option.click(timeout=5000), req.query, 0 if req.latest else req.publish_days, latest=req.latest,
             )
         return result
 
     async def search(self, req):
-        if self.platform == "dy" and self.can_verify_dy_business_search(req):
+        if self.platform == "dy" and not req.latest and self.can_verify_dy_business_search(req):
             result = await self.verify_dy_business_search(req)
         else:
-            result = await self.run_action(req, lambda: self.perform_search(req), reserve=(6 if self.platform == "dy" else 4) if req.publish_days else 2)
+            reserve = (6 if self.platform == "dy" else 4) if req.publish_days or req.latest else 2
+            result = await self.run_action(req, lambda: self.perform_search(req), reserve=reserve)
         result["data"] = result["data"][:req.limit]
         return result
 

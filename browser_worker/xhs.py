@@ -52,13 +52,13 @@ def any_params(request):
     return content_params(request)
 
 
-def matches(request, query, days):
+def matches(request, query, days, *, latest=False):
     if not is_search(request):
         return False
     body = body_of(request)
     if not body or body.get("keyword") != query or body.get("page") != 1 or body.get("page_size") != 20:
         return False
-    if body.get("sort", "general") != "general" or body.get("note_type", 0) != 0:
+    if body.get("note_type", 0) != 0:
         return False
     filters = body.get("filters", [])
     if not isinstance(filters, list):
@@ -68,8 +68,13 @@ def matches(request, query, days):
         if not isinstance(f, dict) or f.get("type") in selected or not isinstance(f.get("tags"), list):
             return False
         selected[f.get("type")] = f["tags"]
-    return (selected.get("filter_note_time", ["不限"]) == [FILTER_LABELS[days]]
-            and selected.get("sort_type", ["general"]) == ["general"]
+    # v1/v2 可能通过顶层 sort 或 filters.sort_type 表达排序。
+    order = body.get("sort", "general")
+    tags = selected.get("sort_type", ["general"])
+    if order not in ("general", "time_descending") or tags not in (["general"], ["time_descending"]):
+        return False
+    return ((order == "time_descending" or tags == ["time_descending"]) == latest
+            and selected.get("filter_note_time", ["不限"]) == [FILTER_LABELS[days]]
             and all(selected.get(k, ["不限"]) == ["不限"] for k in
                     ("filter_note_type", "filter_note_range", "filter_pos_distance")))
 
