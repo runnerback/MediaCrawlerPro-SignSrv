@@ -109,6 +109,13 @@ class ParserTests(unittest.TestCase):
         with self.assertRaises(WorkerError):
             xhs.parse_detail(payload({"items": [{"id": "wrong", "note_card": snake}]}), NOTE_ID)
 
+    def test_private_media_read_keeps_gallery_without_changing_other_readers(self):
+        data = {**note(), "noteId": NOTE_ID, "time": 1000, "desc": "",
+                "imageList": [{"urlDefault": f"https://example.test/{i}"} for i in range(16)]}
+        self.assertEqual(len(xhs.clean_note(data, detail=True)["image_list"]), 9)
+        self.assertEqual(len(xhs.clean_note(data, detail=True, media_only=True)["image_list"]), 16)
+        self.assertFalse(ReadRequest(platform="xhs", request_id="offline-request", note_id=NOTE_ID).media_only)
+
     def test_note_id_prevents_arbitrary_navigation(self):
         for ident in ("../other", "https://example.test", "abc"):
             with self.assertRaises(ValueError):

@@ -1,5 +1,9 @@
 # 专用浏览器搜索执行服务
 
+## 2026-12-18 Crawler News 手动素材下载
+
+小红书详情的 `ReadRequest.media_only` 默认为 `false`，原调用方仍最多返回 9 张图片。Crawler News 明确请求素材时，从同一条详情响应中提取最多 50 张，不增加浏览器请求。沿用原会话、访问限制和暂停状态。文件下载与校验由 [Python 资源服务](../../MediaCrawlerPro-Python/docs/resource-server.md#crawler-news-独立入口)处理。
+
 ## 2026-12-18 Crawler News 首页排序
 
 `/browser/v1/search` 的 `latest` 默认为 `false`。Crawler News 传 `true` 时，抖音和小红书在原筛选步骤中选择最新排序。只接收与关键词、首页和排序一致的响应，时间范围由 Python 资源服务按发布日期校验。Quora 只对首屏的回答和文章按创建时间排序后截取。三者都不请求下一页。最新排序不充当抖音一周筛选或小红书时间筛选的恢复证明。更新时先部署三项浏览器服务，再升级资源服务。

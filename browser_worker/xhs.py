@@ -116,7 +116,7 @@ def _list(value):
     return value
 
 
-def clean_note(note, *, detail=False):
+def clean_note(note, *, detail=False, media_only=False):
     if not isinstance(note, dict) or note.get("type") not in ("normal", "video"):
         raise WorkerError("parse", "小红书笔记类型或结构异常")
     user = _object(note.get("user") or {})
@@ -135,7 +135,7 @@ def clean_note(note, *, detail=False):
     if not NOTE_ID.fullmatch(str(out["note_id"])) or not isinstance(out["time"], (int, float)) or out["time"] <= 0 or not isinstance(note.get("desc"), str):
         raise WorkerError("parse", "小红书详情仍是占位数据或字段不完整")
     out["image_list"] = [{"url": x.get("url", ""), "url_default": _value(x, "url_default", "urlDefault", "")}
-                         for x in _list(_value(note, "image_list", "imageList", []) or [])[:9] if isinstance(x, dict)]
+                         for x in _list(_value(note, "image_list", "imageList", []) or [])[:50 if media_only else 9] if isinstance(x, dict)]
     video = _object(note.get("video") or {})
     streams = _object(_object(video.get("media") or {}).get("stream") or {})
     out["video"] = {"capa": {"duration": _object(video.get("capa") or {}).get("duration", 0)},

@@ -293,7 +293,7 @@ class XhsSession(XhsLoginRecovery, XhsReadRecovery, Session):
             pass  # 不为评论追加请求；拒绝响应另由被动监听器处理。
         data = await self.page.evaluate("""id=>{const v=window.__INITIAL_STATE__?.note?.noteDetailMap;
             const m=v?.__v_isRef?v.value:v,n=m[id];return {note:n.note,comments:n.comments?.list||[]};}""", req.note_id)
-        note = xhs.clean_note(data["note"], detail=True)
+        note = xhs.clean_note(data["note"], detail=True, media_only=req.media_only)
         if note["note_id"] != req.note_id:
             raise WorkerError("parse", "小红书页面笔记与请求不匹配")
         await self.settle_responses()

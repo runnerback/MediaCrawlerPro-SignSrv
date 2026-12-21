@@ -101,6 +101,7 @@ class DyDiagnoseRequest(SearchRequest):
 
 
 class ReadRequest(StrictModel):
+    media_only: bool = False
     platform: Literal["xhs"]
     for_report: bool = False
     wait: bool = False  # 报告制备可等浏览器空闲及动作间隔；问答不等。
