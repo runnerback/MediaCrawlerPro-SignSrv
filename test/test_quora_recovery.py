@@ -264,6 +264,128 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.s.check_recovery())['state'], 'restored')
         self.assertTrue(self.s.operation_status('read')['ok'])
 
+    def parse_fault(self, op="read", *, session=False):
+        self.daytime()
+        self.s.note_business_request()
+        if not session:
+            self.s.state.update(paused=False, reason_kind="")
+            self.s.state.pop("quora_protection_at", None)
+        self.s.pause("目标查询不唯一", "parse", operation=op)
+        self.s.state["operations"][op]["at"] -= 3600
+
+    async def test_old_read_parse_does_not_mask_session_protection(self):
+        self.parse_fault(session=True)
+        status = self.s.status()["recheck"]
+        self.assertEqual(status["state"], "await_new_page")
+        self.assertEqual(status["pending"]["read"]["kind"], "parse")
+        self.assertEqual((await self.s.check_recovery())["state"], "await_new_page")
+        self.s.perform_search.assert_not_awaited()
+        self.s.quora_page_ok_at = time.time()
+        self.assertEqual((await self.s.check_recovery())["state"], "restored")
+        self.assertEqual(self.s.status()["recheck"]["last_check"]["state"], "restored")
+        self.assertEqual(self.s.state["operations"], {})
+        self.assertFalse(self.s.state["paused"])
+        self.assertEqual(self.s.state["quora_diagnosis"]["released"], ["read"])
+
+    async def test_parse_waits_then_diagnoses_without_session_failure(self):
+        self.parse_fault()
+        self.s.state["operations"]["read"]["at"] = time.time()
+        self.assertEqual((await self.s.check_recovery())["state"], "backoff")
+        self.s.state["operations"]["read"]["at"] -= 1801
+        self.assertEqual((await self.s.check_recovery())["state"], "restored")
+        self.assertTrue(self.s.operation_status("read")["ok"])
+
+    async def test_passive_check_never_navigates_or_clears_protection(self):
+        self.parse_fault(session=True)
+        for kind, page in (("login", "login"), ("risk", "verification"), ("parse", "unknown"), (None, "logged_in")):
+            self.s.login_state.side_effect = WorkerError(kind, "提示") if kind else None
+            self.assertEqual((await self.s.check_recovery())["page"], page)
+            self.assertEqual(self.s.status()["recheck"]["last_check"]["page"], page)
+            self.assertTrue(self.s.state["paused"])
+        self.s.perform_search.assert_not_awaited()
+        self.s.perform_read.assert_not_awaited()
+
+    async def test_open_only_fresh_homepage_can_start_a_new_check(self):
+        self.parse_fault(session=True)
+        await self.s.open()
+        self.assertEqual(self.s.recovery_plan(time.time())["state"], "await_new_page")
+        self.s.browser_alive = lambda: False
+        async def start(**kwargs):
+            self.s.browser_alive = lambda: True
+        self.s.start_browser = start
+        await self.s.open()
+        self.assertEqual(self.s.recovery_plan(time.time())["state"], "ready")
+        self.assertTrue(self.s.state["paused"])
+        self.s.perform_search.assert_not_awaited()
+
+    async def test_open_honors_platform_wait_before_loading_homepage(self):
+        self.s.browser_alive = lambda: False
+        self.s.start_browser = AsyncMock()
+        self.s.state["remote_wait_until"] = time.time() + 300
+        with self.assertRaises(WorkerError) as err:
+            await self.s.open()
+        self.assertEqual(err.exception.kind, "remote_rate")
+        self.s.start_browser.assert_not_awaited()
+
+    async def test_explicit_recovery_also_verifies_old_operation(self):
+        self.parse_fault(session=True)
+        report = await self.s.diagnose(self.req.model_copy(update={"restore_on_success": True}))
+        self.assertTrue(report["restored"])
+        self.assertEqual(self.s.state["operations"], {})
+        self.assertEqual(report["read_id"], report["search_id"])
+
+    async def test_wrong_detail_never_clears_session_or_read(self):
+        self.parse_fault(session=True)
+        self.s.quora_page_ok_at = time.time()
+        self.s.perform_read.return_value["content"]["id"] = "wrong"
+        with self.assertRaises(WorkerError):
+            await self.s.check_recovery()
+        self.assertIn("read", self.s.paused_operations())
+        self.assertTrue(self.s.state["paused"])
+        self.assertEqual(self.s.operation_status("search")["scope"], "session")
+        self.assertEqual(self.s.status()["recheck"]["last_check"]["state"], "failed")
+
+    async def test_operation_recheck_keeps_healthy_search_and_read_first_time(self):
+        self.parse_fault()
+        self.s.pause("搜索结构变化", "parse", operation="search")
+        self.s.state["operations"]["search"]["at"] -= 3600
+        before = self.s.paused_operations()["read"]
+        self.s.perform_read.side_effect = WorkerError("parse", "缺少完整正文")
+        with self.assertRaises(WorkerError):
+            await self.s.check_recovery()
+        self.assertFalse(self.s.state["paused"])
+        self.assertTrue(self.s.operation_status("search")["ok"])
+        self.assertEqual(self.s.paused_operations(), {"read": before})
+        self.assertEqual(self.s.state["quora_diagnosis"]["released"], ["search"])
+        self.assertEqual((await self.s.check_recovery())["state"], "backoff")
+
+    async def test_new_site_search_refusal_wins_over_read_parse(self):
+        self.parse_fault()
+        async def denied(_):
+            refusal(self.s, "SiteSearchBarQuery")
+            raise WorkerError("parse", "missing")
+        self.s.perform_read.side_effect = denied
+        with self.assertRaises(WorkerError):
+            await self.s.check_recovery()
+        self.assertEqual(self.s.state["reason_kind"], "risk")
+        self.assertIn("SiteSearchBarQuery", self.s.state["quora_diagnosis"]["error"])
+        self.assertIn("read", self.s.paused_operations())
+        self.assertNotIn("restored", self.s.state["quora_diagnosis"])
+
+    async def test_new_operation_not_cleared_by_earlier_proof(self):
+        self.parse_fault()
+        await self.s.diagnose(self.req)
+        self.s.state["operations"]["read"]["at"] = time.time()
+        with self.assertRaises(WorkerError):
+            await self.s.resume()
+        self.assertIn("read", self.s.paused_operations())
+
+    async def test_other_pause_stays_manual(self):
+        self.parse_fault()
+        self.s.pause("UI", "ui", operation="search")
+        self.assertEqual((await self.s.check_recovery())["state"], "inspect_operation")
+        self.s.perform_search.assert_not_awaited()
+
     async def test_watch_does_not_forget_new_challenge_or_retry_after_restart(self):
         self.daytime()
         self.s.note_business_request()

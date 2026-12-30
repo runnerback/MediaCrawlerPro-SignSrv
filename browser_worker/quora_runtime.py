@@ -57,6 +57,8 @@ class QuoraSession(QuoraWatch, QuoraRecovery, Session):
 
     def operation_status(self, operation):
         result = super().operation_status(operation)
+        if self.state.get("paused") and not result.get("ok"):
+            result["scope"] = "session"
         fault = self.state.get("quora_fault", {})
         if self.state.get("paused") and fault.get("reason") == self.state.get("reason"):
             result["fault_source"] = fault["source"]
@@ -217,6 +219,20 @@ class QuoraSession(QuoraWatch, QuoraRecovery, Session):
     async def load_homepage(self):
         # 首页 403 也保留拒绝 / 登录墙分类，冷启动不绕过原有保护。
         await self.navigate("https://www.quora.com/")
+
+    async def open(self):
+        # 人工打开原配置时，冷启动的首页也经过 navigate 和登录检查。
+        # 只切回已有标签时没有新响应，不能作为恢复依据。
+        cold = not self.browser_alive()
+        if cold:
+            self.check_remote_wait()
+            self.check_start_backoff()
+            self.check_budget(8)
+        generation = self.fatal_generation
+        result = await super().open()
+        if cold and self.state["paused"] and generation == self.fatal_generation:
+            self.quora_page_ok_at = time.time()
+        return result
 
     async def wait_login_ready(self):
         await self.page.wait_for_function("() => typeof window.ansFrontendGlobals?.settings?.isLoggedIn === 'boolean'", timeout=8000)

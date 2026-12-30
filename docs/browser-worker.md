@@ -2,7 +2,7 @@
 
 ## 2026-12-18 Crawler News 手动素材下载
 
-小红书详情的 `ReadRequest.media_only` 默认为 `false`，原调用方仍最多返回 9 张图片。Crawler News 明确请求素材时，从同一条详情响应中提取最多 50 张，不增加浏览器请求。沿用原会话、访问限制和暂停状态。文件下载与校验由 [Python 资源服务](../../MediaCrawlerPro-Python/docs/resource-server.md#crawler-news-独立入口)处理。
+小红书详情的 `ReadRequest.media_only` 默认为 `false`，原调用方仍最多返回 9 张图片。Crawler News 明确请求素材时，从同一条详情响应中提取最多 50 张，不增加浏览器请求。沿用原会话、访问限制和暂停状态。文件下载与校验由 [Python 资源服务](../../MediaCrawlerPro-Python/docs/api/resource-server.md#crawler-news-独立入口)处理。
 
 ## 2026-12-18 Crawler News 首页排序
 
